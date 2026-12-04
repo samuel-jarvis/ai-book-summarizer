@@ -24,6 +24,7 @@ dependencies = [
     "langchain-openai>=1.6.2",
     "pypdf>=6.18.1",
     "tiktoken>=0.14.0",
+    "boto3>=1.36",
 ]
 
 [dependency-groups]

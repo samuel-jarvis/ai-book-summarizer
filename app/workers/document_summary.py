@@ -19,7 +19,6 @@ from app.models.document_summary import (
 from app.models.job_error import JobErrorCode
 from app.models.project_documents import ProjectDocument
 from app.services.document.document_service import DocumentService
-from app.services.indexing.loaders import load_document
 from app.services.indexing.splitters import split_summary_documents
 from app.services.jobs.lease import (
     JobFailure,
@@ -124,17 +123,8 @@ class DocumentSummaryWorker:
         document_id = document.id
         started = time.perf_counter()
 
-        file_path = DocumentService.storage_path(document)
-        if file_path is None or not file_path.exists():
-            raise JobFailure(
-                JobErrorCode.FILE_MISSING, "The document is not stored locally."
-            )
-
-        source_documents = await asyncio.to_thread(
-            load_document,
-            file_path,
-            document_id=str(document_id),
-            project_id=str(project_id),
+        source_documents = await DocumentService.load_pages(
+            document, project_id=project_id
         )
         chunks = split_summary_documents(source_documents)
         if not chunks:

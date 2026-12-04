@@ -171,14 +171,26 @@ LLM provider notes:
 
 Projects, indexing and RAG:
 - `POST /api/v1/project` (multipart `title` + `file`) → `ProjectService.create_project`:
-  `DocumentService.create_document` streams and SHA-256-hashes the upload to `temp_uploads/`
-  (flush only — **the caller owns the transaction**), then the project and `ProjectDocument`
-  link are added and committed once; the stored file is deleted on failure. The route then
+  `DocumentService.create_document` SHA-256-hashes and size-checks the upload in chunks, then
+  hands it to the storage backend (flush only — **the caller owns the transaction**); the
+  project and `ProjectDocument` link are then added and committed once, and the stored file is
+  deleted on failure (`DocumentService.delete_file`, best effort). The route then
   enqueues `summarize_document_task` and `embed_document_task`. `GET /project` lists the
   caller's projects; `GET /project/{id}` adds the first document's latest summary.
-- `app/workers/` — `DocumentSummaryWorker` and `DocumentEmbeddingWorker`. Both **read the PDF
-  from disk** (`DocumentService.storage_path`, LangChain/pypdf loaders in
-  `app/services/indexing/loaders.py`), so API and worker must share the upload volume.
+- **File storage** (`app/services/storage/`). `StorageBackend` has `put`, `local_path` (an async
+  context manager yielding a readable `Path`) and `delete`; `LocalStorage` (`temp_uploads/`) and
+  `R2Storage` (boto3 against R2's S3 API, calls run in threads) implement it. New uploads go to
+  `STORAGE_PROVIDER` (`local` default, `r2` needs the four `R2_*` settings and fails at startup
+  without them); **every read goes by the row's own `storage_provider`/`storage_key`** via
+  `get_storage`, so old local documents keep working after a switch. `R2Storage.local_path`
+  downloads to a temp dir and removes it on exit, `LocalStorage.local_path` lends the stored
+  file in place (never deleted). Keep boto3's `request_checksum_calculation="when_required"` in
+  `build_client` or R2 rejects uploads.
+- `app/workers/` — `DocumentSummaryWorker` and `DocumentEmbeddingWorker`. Both read the PDF
+  through `DocumentService.load_pages` (a storage `local_path` copy, then the LangChain/pypdf
+  loaders in `app/services/indexing/loaders.py`); a missing object is `JobFailure(FILE_MISSING)`,
+  any other storage error is retryable. With `local` storage API and worker must share the
+  upload volume.
   Each locks the `Document` row `FOR UPDATE` and claims the job only when it is `PENDING`, or
   `STARTED` **with an expired lease** (a dead worker's); a live lease or `COMPLETED` means a
   harmless redelivery. Both fence on a job id (`summary_job_id` / `embedding_job_id`) at claim

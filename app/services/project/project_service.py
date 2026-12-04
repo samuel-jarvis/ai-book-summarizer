@@ -61,7 +61,6 @@ class ProjectService:
         # or retried can no longer write its (stale) result.
         document.summary_job_id = uuid.uuid4()
         document.embedding_job_id = uuid.uuid4()
-        file_path = DocumentService.storage_path(document)
 
         try:
             project = Project(user_id=user_id, title=data.title)
@@ -72,9 +71,9 @@ class ProjectService:
             self.db.add(project_document)
 
             await self.db.commit()
-        except Exception:
-            if file_path is not None:
-                file_path.unlink(missing_ok=True)
+        except BaseException:
+            # BaseException: a cancelled request must not orphan the stored file.
+            await DocumentService.delete_file(document)
             raise
 
         await self.db.refresh(project)

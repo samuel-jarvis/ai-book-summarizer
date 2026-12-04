@@ -13,7 +13,6 @@ from app.models.job_error import JobErrorCode
 from app.models.project_documents import ProjectDocument
 from app.services.document.document_service import DocumentService
 from app.services.indexing.embedder import embed_texts
-from app.services.indexing.loaders import load_document
 from app.services.indexing.splitters import split_rag_documents
 from app.services.indexing.vector_store import VectorStoreService
 from app.services.jobs.lease import (
@@ -119,17 +118,8 @@ class DocumentEmbeddingWorker:
     async def _index(self, document: Document, *, project_id: UUID, token: UUID) -> None:
         """Split, embed, then swap in the new generation if the job is still ours."""
         document_id = document.id
-        file_path = DocumentService.storage_path(document)
-        if file_path is None or not file_path.exists():
-            raise JobFailure(
-                JobErrorCode.FILE_MISSING, "The document is not stored locally."
-            )
-
-        source_documents = await asyncio.to_thread(
-            load_document,
-            file_path,
-            document_id=str(document_id),
-            project_id=str(project_id),
+        source_documents = await DocumentService.load_pages(
+            document, project_id=project_id
         )
         chunks = split_rag_documents(source_documents)
         if not chunks:

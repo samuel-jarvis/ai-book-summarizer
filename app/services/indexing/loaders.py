@@ -32,7 +32,18 @@ def get_document_loader(file_path: PathLike) -> BaseLoader:
                 f"Unsupported document type: {extension}"
             )
 
-def load_document(file_path: Path, *, document_id: str | None = None, project_id: str | None = None) -> list[Document]:
+def load_document(
+    file_path: Path,
+    *,
+    document_id: str | None = None,
+    project_id: str | None = None,
+    filename: str | None = None,
+) -> list[Document]:
+    """Load a file's pages and tag them with ids.
+
+    `filename` is the name to record on each page. Pass it when the file is a
+    temporary copy, so the throwaway path is not stored in chunk metadata.
+    """
     path = Path(file_path)
 
     if not path.exists():
@@ -52,12 +63,15 @@ def load_document(file_path: Path, *, document_id: str | None = None, project_id
     for doc in documents:
         # PostgreSQL text columns reject NUL bytes, which some PDFs emit.
         doc.page_content = doc.page_content.replace("\x00", "")
-        doc.metadata.update (
+        doc.metadata.update(
             {
                 "document_id": document_id,
                 "project_id": project_id,
-                "filename": str(path),
+                "filename": filename or str(path),
             }
         )
+        if filename:
+            # The loader stamps the file path as `source`; a temp path is noise.
+            doc.metadata["source"] = filename
 
     return documents
