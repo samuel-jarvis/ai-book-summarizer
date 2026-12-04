@@ -72,10 +72,33 @@ Both belong to an `AuthSession`, which represents one credential grant — one s
 
 1. The client registers or signs in and receives an access token plus a refresh credential.
 2. The client submits a title and PDF to `POST /api/v1/project` with a bearer token.
-3. The API streams the file to `temp_uploads/`, creates the project and document, and queues two Taskiq jobs.
+3. The API checks the file, stores it (Cloudflare R2, or `temp_uploads/` in local mode — see [File storage](#file-storage)), creates the project and document, and queues two Taskiq jobs.
 4. One worker job splits the text, embeds it with OpenAI and stores it in pgvector; the other map-reduces a book summary.
 5. The client polls `GET /api/v1/project/{id}` until the index is `completed`, then opens a conversation.
 6. A question reserves a turn (`202`); a worker rewrites the query, retrieves passages, and generates a cited answer that streams to the client over SSE.
+
+## File storage
+
+Uploaded PDFs go to the backend named by `STORAGE_PROVIDER`:
+
+| Value | Where files live | Needs |
+| --- | --- | --- |
+| `local` (default) | `temp_uploads/` on disk | API and worker must share that folder (the Compose `uploads` volume) |
+| `r2` | A private Cloudflare R2 bucket | `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` |
+
+With `r2` the API and worker share nothing on disk, so they can scale and redeploy
+independently (on Railway a volume belongs to one service, which is why local mode
+cannot work across the API and worker there). Create the bucket with no public
+access and an API token scoped to Object Read & Write on that bucket. Setting
+`STORAGE_PROVIDER=r2` without the four R2 values stops the app at startup.
+
+Workers still need a real file for the PDF parser, so they download the object to a
+private temporary directory, parse it, and delete it. Each `documents` row records
+its own `storage_provider` and `storage_key`, so documents uploaded locally keep
+working after you switch to R2; moving them over means uploading each file and
+updating its row. A crash between the upload and the database commit can leave an
+unreferenced object in the bucket; an R2 lifecycle rule or a periodic cleanup can
+remove those.
 
 ## Run with Docker Compose
 
