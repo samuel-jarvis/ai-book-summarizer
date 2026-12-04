@@ -251,7 +251,8 @@ Projects, indexing and RAG:
   `EMBEDDING_DIMENSION` needs a migration and re-indexing.
 - `app/services/llm/llm_service.py` — `LLMService`, the LangChain `ChatOpenAI` client pointed at
   DeepSeek (lazy model creation; pass `chat_model=` in tests). Provides `generate`,
-  `generate_response` (optional `max_tokens`/`user_id` via `extra_body`) and `stream`. Prompts are
+  `generate_response` (optional `max_tokens`/`user_id` via `extra_body`; with `on_delta` it streams
+  and still returns one assembled message) and `stream`. Prompts are
   `ChatPromptTemplate`s in `app/services/llm/prompts.py`. Use this, not `DeepSeekAIService`, for
   new code.
 
@@ -272,6 +273,19 @@ one before changing a stage):
   whole passages to fit) → `AnswerGenerationService` (`claim_generation`, one model call from the
   saved prompt, publish only on a clean `stop`). Generation failures surface as
   `AnswerGenerationError` (502) with an internal code; provider text is never exposed.
+- **Live answer text** (`app/services/run_events.py`, `GET /conversation-runs/{id}/stream`,
+  design in `docs/conversation-api.md`). The pipeline gives `AnswerGenerationService` a
+  `RunEventPublisher`; generation streams through `generate_response(on_delta=...)` and the publisher
+  batches text onto a per-run Redis **stream** (not pub/sub, so late or reconnecting readers replay)
+  that expires after `RUN_EVENTS_TTL_SECONDS`. The API relays it as SSE (`delta` with a resumable id,
+  then `end`). It is **provisional and best effort**: the DB row stays the only record, only a clean
+  `stop` is saved, the publisher swallows Redis errors (never fails an answer) and writes its end
+  marker last, after the final status commits. The reader, not the worker, decides when a run is
+  over: it re-checks the DB about once per `RUN_STREAM_BLOCK_MS` (so a swept or cancelled run ends
+  the stream). The stream route hands its DB connection back (`rollback`) before streaming; don't
+  hold a session open across the stream. Browsers read it with `fetch` (EventSource can't send the
+  Bearer header); clients keep polling as the source of truth. Pass `events=None` to
+  `ConversationPipeline` to answer without streaming.
 
 ## Conventions
 

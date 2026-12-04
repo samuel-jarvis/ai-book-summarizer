@@ -49,17 +49,35 @@ Generation has three steps:
 A second generation call cannot claim a run that is already generating or
 finished. Once claimed, checkpoints cannot replace its prompt/rewrite inputs or
 reset it to an earlier stage. Metrics and partial-response checkpoints at the
-`generating` stage remain supported for future streaming work.
+`generating` stage remain supported.
 
 The user message, saved prompt and source selection, rewrite query/model, fallback
-flag, and earlier stage metrics are preserved. This implementation waits for a
-complete response; it does not stream text into the assistant placeholder.
+flag, and earlier stage metrics are preserved.
+
+## Live text
+
+When the pipeline supplies a `RunEventPublisher` (`app/services/run_events.py`),
+generation streams: `LLMService.generate_response(..., on_delta=...)` forwards each
+text fragment as it arrives, and the publisher batches it onto a short-lived Redis
+stream the API relays to the browser (see [live answer text](conversation-api.md#live-answer-text)).
+Nothing else changes. The call still returns one complete message, and the rules
+above apply to it unchanged: a stream that ended on `length`, `content_filter` or a
+refusal is rejected, and only a clean `stop` is published as the answer. Text shown
+before then is provisional.
+
+The publisher never raises: a Redis failure or timeout switches live text off for the
+run without touching the answer. It writes the end marker last, after the run's final
+status is committed, on every path (completed, failed, cancelled, or a worker
+hand-back), so a reader that reacts to it finds the finished run. Streaming also asks
+the provider for usage so token metrics are still recorded.
 
 ## Output allowance and metadata
 
 `LLMService.generate_response` is a small addition that returns the complete
 LangChain message, including provider metadata. Existing `generate` callers
-still receive a string, and the existing streaming wrapper is unchanged.
+still receive a string, and the existing streaming wrapper is unchanged. With
+`on_delta` it streams internally and assembles the same message (finish reason,
+usage and any refusal are collected from the closing chunks).
 
 Generation passes `snapshot.answer_token_budget` as DeepSeek's `max_tokens`
 request field and tags the request with the owner's UUID as `user_id`. These
@@ -129,6 +147,5 @@ schemas. They are skipped when that variable is absent.
 
 `ConversationPipeline` now connects these stages through a Taskiq worker and
 authenticated [conversation API](conversation-api.md). The frontend can use
-polling, cancellation, retries, and captured sources. Streaming transport,
-frontend integration, and automatic recovery of crashed attempts remain separate
-work.
+live text, polling, cancellation, retries, and captured sources. Crashed
+attempts are recovered by job leases and the sweeper.

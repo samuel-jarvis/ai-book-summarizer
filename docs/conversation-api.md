@@ -46,6 +46,7 @@ projects, conversations, messages, and runs; foreign IDs return 404. Never send
 | POST | `/conversations/{id}/messages` | `{content, client_request_id}` → reserved turn, 202 |
 | GET | `/conversations/{id}/runs` | All attempts, newest first |
 | GET | `/conversation-runs/{id}` | Lightweight polling state, answer, and sources |
+| GET | `/conversation-runs/{id}/stream` | Live answer text as Server-Sent Events (see below) |
 | GET | `/conversation-runs/{id}/sources` | Captured source metadata and excerpts |
 | GET | `/conversation-runs/{id}/debug` | Owner-only prompts, budgets, and metrics |
 | POST | `/conversation-runs/{id}/cancel` | Cancel an active attempt |
@@ -81,6 +82,8 @@ FastAPI request-validation errors retain its standard 422 `detail` list.
 4. Add the returned `user_message` and `assistant_message` using server IDs.
    When `reused=true`, reconcile these IDs instead of appending duplicate rows.
 5. Poll `data.run.id`, for example once per second while pending or running.
+   Optionally also open the [live stream](#live-answer-text) to show the answer
+   as it is written; polling stays the source of truth.
 6. On completion, update the assistant identified by `assistant_message_id`
    using `response_text`, and display `sources`. On failure or cancellation,
    leave the placeholder empty and show the state with an eligible retry action.
@@ -108,6 +111,40 @@ const polled = await api(`/conversation-runs/${runId}`);
 These are examples, not frontend changes. A submission returns
 `{user_message, assistant_message, run, reused}`. It is a reservation, not a
 generated answer. A fast worker may already have finished when polling starts.
+
+## Live answer text
+
+`GET /conversation-runs/{id}/stream` is a Server-Sent Events response for the
+owner of the run (404 for anyone else, 401 without a token). It carries the
+answer's text while the worker is still writing it; everything else (status,
+stage, sources, the saved answer) still comes from `GET /conversation-runs/{id}`.
+
+| Event | `data` | Meaning |
+| --- | --- | --- |
+| `delta` | `{"text": "..."}` with an SSE `id` | The next piece of the answer. Append it. |
+| `end` | `{"status": "completed" \| "failed" \| "cancelled"}` | The run is over. Fetch the run. |
+| (comment) | none | `: keep-alive` while nothing is happening; ignore it. |
+
+**The text is provisional.** A run is only complete when `GET /conversation-runs/{id}`
+says `completed`; only a clean `stop` is saved, so an answer that was cut off or
+filtered still ends `failed` after streaming some text. Replace the streamed text
+with `response_text` on completion, and discard it on `failed` or `cancelled`.
+
+**Resuming.** Every `delta` has an `id`. To reconnect without repeating text, pass
+the last one seen as `?after=<id>` or the `Last-Event-ID` header. A connection that
+opens late (or after the run finished, while Redis still holds it) replays from the
+start. The server closes a connection after about five minutes without an `end`;
+reopen it the same way.
+
+**Browsers.** `EventSource` cannot send the `Authorization` header this API needs,
+so read the stream with `fetch` and parse the events yourself (the React client does
+this in `src/lib/http.js`, `api.js` and `sse.js`).
+
+**Best effort.** The text travels through a short-lived Redis stream per run
+(`app/services/run_events.py`). If Redis is unavailable the stream just closes or
+stays empty: keep polling and the answer arrives whole, exactly as before. After a
+cancel the stream ends within about a second; the worker may still finish its
+in-flight model call, but its result is never published.
 
 ## Reloading and pagination
 
@@ -210,8 +247,7 @@ tests run in disposable schemas when `CHAT_TEST_DATABASE_URL` is supplied.
 uv run pytest -q
 ```
 
-This completes the first conversation backend through the API. Streaming
-transport, automatic memory summaries, and retrieval tuning remain separate
-improvements. Crash recovery is handled by job leases and the sweeper (see the
+This completes the first conversation backend through the API. Automatic memory
+summaries and retrieval tuning remain separate improvements. Crash recovery is handled by job leases and the sweeper (see the
 backend `CLAUDE.md`): a lost worker surfaces as a failed `worker_lost` attempt
 with Retry, not a conversation stuck on "running".
