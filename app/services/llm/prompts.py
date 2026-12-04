@@ -79,7 +79,11 @@ If the question still has an ambiguous reference, ask for clarification rather
 than guessing the book or topic. Keep claims limited to what the passages support.
 When source labels or page references are provided, cite those exact labels near
 supported claims. Do not invent page numbers. Distinguish inference from explicit
-statements, and explain disagreements between sources. Answer clearly in Markdown.""",
+statements, and explain disagreements between sources. Answer clearly in Markdown.
+Be concise: lead with the direct answer, then give only the supporting detail the
+question needs, in about 150 to 250 words unless the user asks for more. For a
+question about several books or topics, use one short paragraph or a few bullets
+per part instead of a long section for each.""",
         ),
         MessagesPlaceholder("history", optional=True),
         (
