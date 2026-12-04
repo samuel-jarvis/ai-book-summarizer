@@ -2,7 +2,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,17 @@ class Settings(BaseSettings):
 
     ACCESS_COOKIE_NAME: str = "access_token"
     REFRESH_COOKIE_NAME: str = "refresh_token"
+
+    # Where new uploads are written. "local" keeps files under temp_uploads/ (API
+    # and worker must share it); "r2" uses the bucket below. Existing documents
+    # are read from whichever backend their row names, so switching is safe.
+    STORAGE_PROVIDER: Literal["local", "r2"] = "local"
+    # Cloudflare R2, through its S3-compatible API. The endpoint looks like
+    # https://<account-id>.r2.cloudflarestorage.com; keep the bucket private.
+    R2_ENDPOINT_URL: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET: str = ""
 
     CHUNK_ENCODING: str = "cl100k_base"
     SUMMARY_CHUNK_TOKENS: int = 6000
@@ -119,6 +130,26 @@ class Settings(BaseSettings):
     def cookie_secure(self) -> bool:
         """HTTPS-only cookies everywhere but local development over http."""
         return self.ENVIRONMENT != "development"
+
+    @model_validator(mode="after")
+    def require_r2_settings(self) -> "Settings":
+        """Fail at startup, not on the first upload, when R2 is chosen but unset."""
+        if self.STORAGE_PROVIDER == "r2":
+            missing = [
+                name
+                for name in (
+                    "R2_ENDPOINT_URL",
+                    "R2_ACCESS_KEY_ID",
+                    "R2_SECRET_ACCESS_KEY",
+                    "R2_BUCKET",
+                )
+                if not getattr(self, name)
+            ]
+            if missing:
+                raise ValueError(
+                    f"STORAGE_PROVIDER=r2 requires {', '.join(missing)} to be set."
+                )
+        return self
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
