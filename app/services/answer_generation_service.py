@@ -1,6 +1,7 @@
 """Generate an answer from captured context and publish it only after success."""
 
 import asyncio
+from collections.abc import Callable
 from uuid import UUID
 
 from langchain_core.messages import BaseMessage, convert_to_messages
@@ -14,6 +15,7 @@ from app.core.exception import AppError, ConflictError, NotFoundError
 from app.models.conversation import RunMetrics
 from app.services.conversation_service import ConversationService
 from app.services.llm.llm_service import LLMService
+from app.services.run_events import RunEventPublisher
 
 
 class AnswerGenerationError(AppError):
@@ -49,9 +51,18 @@ def answer_text(response: BaseMessage) -> str:
 class AnswerGenerationService:
     """Use the stored prompt and short transactions around a single model call."""
 
-    def __init__(self, llm: LLMService | None = None) -> None:
-        """Allow an injected LLM; otherwise use the model recorded on the run."""
+    def __init__(
+        self,
+        llm: LLMService | None = None,
+        events: Callable[[UUID], RunEventPublisher] | None = None,
+    ) -> None:
+        """Allow an injected LLM; otherwise use the model recorded on the run.
+
+        `events` builds a publisher for a run. When given, the answer streams and
+        its text is relayed live; the saved result is the same either way.
+        """
         self.llm = llm
+        self.events = events
 
     async def generate_run(
         self,
@@ -87,10 +98,12 @@ class AnswerGenerationService:
                 reasoning_effort=settings.CONVERSATION_REASONING_EFFORT,
             )
         )
+        events = self.events(run_id) if self.events is not None else None
+        stream = {"on_delta": events.delta} if events is not None else {}
         try:
             try:
                 response = await llm.generate_response(
-                    prompt, {}, max_tokens=max_tokens, user_id=str(user_id)
+                    prompt, {}, max_tokens=max_tokens, user_id=str(user_id), **stream
                 )
                 usage = getattr(response, "usage_metadata", None) or {}
                 metadata = response.response_metadata
@@ -123,6 +136,11 @@ class AnswerGenerationService:
             # retryable failure, not a user cancellation.
             await self._terminate_run(run_id, user_id, sessions, metrics, "worker_lost")
             raise
+        finally:
+            # After the final status is committed on every path, so a reader that
+            # reacts to the end marker finds the finished run.
+            if events is not None:
+                await events.close()
 
     async def _terminate_run(
         self,

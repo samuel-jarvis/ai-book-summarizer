@@ -1,18 +1,21 @@
 """Async text generation using the configured DeepSeek chat endpoint."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from functools import cached_property
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from app.core.config import settings
+
+# Receives each text fragment of a streamed reply as it arrives.
+OnDelta = Callable[[str], Awaitable[None]]
 
 
 class LLMService:
@@ -91,8 +94,15 @@ class LLMService:
         *,
         max_tokens: int | None = None,
         user_id: str | None = None,
+        on_delta: OnDelta | None = None,
     ) -> BaseMessage:
-        """Return text and provider metadata, optionally bounding DeepSeek output."""
+        """Return text and provider metadata, optionally bounding DeepSeek output.
+
+        With `on_delta` the reply is streamed and each text fragment is passed to
+        it as it arrives; the return value is still one complete message carrying
+        the same finish reason, usage and metadata, so callers decide what to
+        publish exactly as they do for a non-streamed reply.
+        """
         if max_tokens is not None and max_tokens < 1:
             raise ValueError("Output token limit must be positive.")
         messages = prompt.format_messages(**values)
@@ -100,15 +110,53 @@ class LLMService:
             # OpenAI names the cap max_completion_tokens and has no user_id field;
             # the caller's user id is deliberately not sent to this provider.
             options = {"max_completion_tokens": max_tokens} if max_tokens else {}
+        else:
+            extra_body = {}
+            if max_tokens is not None:
+                # Keep DeepSeek's field name; ChatOpenAI renames top-level max_tokens.
+                extra_body["max_tokens"] = max_tokens
+            if user_id is not None:
+                extra_body["user_id"] = user_id
+            options = {"extra_body": extra_body} if extra_body else {}
+        if on_delta is None:
             return await self.chat_model.ainvoke(messages, **options)
-        extra_body = {}
-        if max_tokens is not None:
-            # Keep DeepSeek's field name; ChatOpenAI renames top-level max_tokens.
-            extra_body["max_tokens"] = max_tokens
-        if user_id is not None:
-            extra_body["user_id"] = user_id
-        options = {"extra_body": extra_body} if extra_body else {}
-        return await self.chat_model.ainvoke(messages, **options)
+        return await self._stream_message(messages, options, on_delta)
+
+    async def _stream_message(
+        self, messages: list[BaseMessage], options: dict[str, Any], on_delta: OnDelta
+    ) -> AIMessage:
+        """Stream a reply, forwarding text, and fold the chunks into one message.
+
+        The finish reason, usage and refusal arrive on the last chunks rather than
+        the first, so each is kept as it appears. Usage must be asked for: the
+        client leaves it off by default. A provider error mid-stream propagates and
+        text already forwarded is not retried.
+        """
+        parser = StrOutputParser()
+        parts: list[str] = []
+        refusal: list[str] = []
+        metadata: dict[str, Any] = {}
+        usage = None
+        stream = self.chat_model.astream(messages, stream_usage=True, **options)
+        async with aclosing(stream) as chunks:
+            async for chunk in chunks:
+                text = parser.invoke(chunk)
+                if text:
+                    parts.append(text)
+                    await on_delta(text)
+                metadata.update(
+                    {k: v for k, v in chunk.response_metadata.items() if v is not None}
+                )
+                if chunk.usage_metadata:
+                    usage = chunk.usage_metadata
+                if chunk.additional_kwargs.get("refusal"):
+                    refusal.append(chunk.additional_kwargs["refusal"])
+        return AIMessage(
+            content="".join(parts),
+            response_metadata=metadata,
+            additional_kwargs={"refusal": "".join(refusal)} if refusal else {},
+            usage_metadata=usage,
+        )
 
     async def stream(
         self, prompt: ChatPromptTemplate, values: dict[str, Any]

@@ -148,11 +148,79 @@ class AnswerGenerationRunTests(unittest.IsolatedAsyncioTestCase):
             return self.conversation
         raise AssertionError("Unexpected database row lookup")
 
-    async def generate(self, llm=None):
+    async def generate(self, llm=None, events=None):
         """Run answer generation using the supplied or default controlled provider."""
-        return await AnswerGenerationService(llm or self.llm).generate_run(
-            self.run.id, self.user_id, sessions=self.sessions
-        )
+        return await AnswerGenerationService(
+            llm or self.llm, events=events
+        ).generate_run(self.run.id, self.user_id, sessions=self.sessions)
+
+    def fake_events(self):
+        """A publisher stand-in that notes what the run looked like when it closed."""
+        run = self.run
+
+        class Events:
+            def __init__(self):
+                self.deltas = []
+                self.closed = []
+
+            async def delta(self, text):
+                self.deltas.append(text)
+
+            async def close(self):
+                self.closed.append(run.status)
+
+        return Events()
+
+    async def test_streaming_forwards_text_and_closes_after_the_answer_is_saved(self):
+        """Live text flows while generating; the end marker follows the commit."""
+        events = self.fake_events()
+
+        async def respond(prompt, values, **options):
+            await options["on_delta"]("Book B ")
+            await options["on_delta"]("emphasizes practice [S1].")
+            assert events.closed == [] and self.run.status == RunStatus.RUNNING
+            return self.response
+
+        self.llm.generate_response.side_effect = respond
+        answer = await self.generate(events=lambda run_id: events)
+        assert events.deltas == ["Book B ", "emphasizes practice [S1]."]
+        assert events.closed == [RunStatus.COMPLETED]
+        assert self.run.response_text == answer
+
+    async def test_streamed_text_of_an_unusable_answer_is_never_saved(self):
+        """Text already shown is provisional: a truncated stream still fails the run."""
+        events = self.fake_events()
+
+        async def respond(prompt, values, **options):
+            await options["on_delta"]("Half an answ")
+            return AIMessage(
+                content="Half an answ", response_metadata={"finish_reason": "length"}
+            )
+
+        self.llm.generate_response.side_effect = respond
+        with pytest.raises(AnswerGenerationError) as error:
+            await self.generate(events=lambda run_id: events)
+        assert error.value.code == "answer_truncated"
+        assert self.run.status == RunStatus.FAILED
+        assert self.assistant.content == ""
+        assert events.closed == [RunStatus.FAILED]
+
+    async def test_provider_failure_still_closes_the_stream(self):
+        """Readers are told the worker is done even when the model call blows up."""
+        events = self.fake_events()
+        self.llm.generate_response.side_effect = RuntimeError("provider down")
+        with pytest.raises(AnswerGenerationError):
+            await self.generate(events=lambda run_id: events)
+        assert events.closed == [RunStatus.FAILED]
+
+    async def test_worker_shutdown_closes_the_stream_after_failing_the_run(self):
+        """A hand-back fails the run as worker_lost, then releases any watcher."""
+        events = self.fake_events()
+        self.llm.generate_response.side_effect = asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await self.generate(events=lambda run_id: events)
+        assert self.run.error_code == "worker_lost"
+        assert events.closed == [RunStatus.FAILED]
 
     async def test_success_uses_saved_input_and_publishes_answer_with_usage(self):
         """The exact captured prompt and output allowance reach the model outside a transaction."""

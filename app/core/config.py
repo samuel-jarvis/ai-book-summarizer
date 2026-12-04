@@ -90,6 +90,23 @@ class Settings(BaseSettings):
     # --shutdown-timeout and the platform's stop grace period.
     JOB_SHUTDOWN_HANDBACK_SECONDS: int = 20
 
+    # Live answer text (app/services/run_events.py). The worker appends text to
+    # a short-lived Redis stream per run; the API relays it to the browser.
+    # The stream expires RUN_EVENTS_TTL_SECONDS after its last write, is capped
+    # at roughly RUN_EVENTS_MAXLEN entries, and writes are batched into one
+    # entry per RUN_EVENTS_FLUSH_SECONDS so a token never costs a round trip.
+    RUN_EVENTS_TTL_SECONDS: int = 600
+    RUN_EVENTS_MAXLEN: int = 5000
+    RUN_EVENTS_FLUSH_SECONDS: float = 0.05
+    # A hung Redis must never stall the answer: give up on live text after this.
+    RUN_EVENTS_TIMEOUT_SECONDS: float = 2.0
+    # How long a reader waits for new text before checking the run's status,
+    # how often it sends a keep-alive when nothing arrives, and the longest one
+    # connection is held open (the client reconnects and resumes after that).
+    RUN_STREAM_BLOCK_MS: int = 1000
+    RUN_STREAM_PING_SECONDS: int = 15
+    RUN_STREAM_MAX_SECONDS: int = 330
+
     @property
     def rag_chunking_version(self) -> str:
         """Identifies how a stored generation was split.

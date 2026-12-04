@@ -1,9 +1,13 @@
 """Authenticated conversation management, asynchronous messages, and run polling."""
 
+from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import StreamingResponse
+from fastapi.sse import format_sse_event
+from redis.exceptions import RedisError
 
 from app.api.deps import CurrentUser, DbSession
 from app.schema.conversation import (
@@ -28,6 +32,7 @@ from app.schema.conversation import (
 from app.schema.response import ApiResponse
 from app.services.conversation_dispatcher import dispatch_conversation
 from app.services.conversation_service import ConversationService
+from app.services.run_events import encode_sse, follow_run_events
 
 router = APIRouter()
 Limit = Annotated[int, Query(ge=1, le=200)]
@@ -193,6 +198,45 @@ async def get_run(run_id: UUID, db: DbSession, current_user: CurrentUser):
     """Poll status, answer text, and captured sources without transferring full prompts."""
     run = await ConversationService(db, current_user.id).get_run(run_id)
     return RunApiResponse(message="Run retrieved.", data=RunResponse.from_run(run))
+
+
+@router.get("/conversation-runs/{run_id}/stream")
+async def stream_run(
+    run_id: UUID,
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+    after: Annotated[str | None, Query(max_length=41)] = None,
+):
+    """Follow an attempt's answer text live as Server-Sent Events.
+
+    Events: `delta` (`{"text"}`, each with an `id`), then `end` (`{"status"}`)
+    once the run is completed, failed or cancelled. Pass the last `id` seen as
+    `after` (or `Last-Event-ID`) to resume without repeating text. The text is
+    provisional: the run is only final once `GET /conversation-runs/{id}` says so.
+    """
+    await ConversationService(db, current_user.id).get_run(run_id)
+    # Hand the connection back now; the stream below can stay open for minutes.
+    await db.rollback()
+    events = follow_run_events(
+        run_id, after=after or request.headers.get("last-event-id")
+    )
+
+    async def frames() -> AsyncIterator[bytes]:
+        """Open with a comment so proxies release headers, then relay events."""
+        yield format_sse_event(comment="open")
+        try:
+            async for event in events:
+                yield encode_sse(event)
+        except RedisError:
+            # Live text is optional; closing early sends the client back to polling.
+            return
+
+    return StreamingResponse(
+        frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/conversation-runs/{run_id}/debug", response_model=RunDetailApiResponse)

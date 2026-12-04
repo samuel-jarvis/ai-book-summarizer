@@ -1,6 +1,7 @@
 """Run the complete conversation workflow using the existing small services."""
 
 import asyncio
+from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,6 +21,7 @@ from app.services.llm.llm_service import LLMService
 from app.services.query_rewrite_service import QueryRewriteService
 from app.services.rerank_service import RerankService
 from app.services.retrieval_service import RetrievalService
+from app.services.run_events import RunEventPublisher
 
 
 class ConversationPipeline:
@@ -30,10 +32,16 @@ class ConversationPipeline:
         *,
         sessions: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
         llm: LLMService | None = None,
+        events: Callable[[UUID], RunEventPublisher] | None = RunEventPublisher,
     ) -> None:
-        """Share a session factory and optionally inject a provider for local tests."""
+        """Share a session factory and optionally inject a provider for local tests.
+
+        `events` builds the live-text publisher for a run; pass None to answer
+        without streaming.
+        """
         self.sessions = sessions
         self.llm = llm
+        self.events = events
 
     async def process(self, run_id: UUID, user_id: UUID) -> None:
         """Execute rewrite, retrieval, context assembly, and answer generation in order."""
@@ -97,7 +105,7 @@ class ConversationPipeline:
                     run_id, user_id, retrieval, sessions=self.sessions
                 )
                 error_code = "answer_generation_failed"
-                await AnswerGenerationService(self.llm).generate_run(
+                await AnswerGenerationService(self.llm, events=self.events).generate_run(
                     run_id, user_id, sessions=self.sessions
                 )
         except LeaseLost:
