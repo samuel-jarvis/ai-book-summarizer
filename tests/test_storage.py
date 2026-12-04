@@ -275,6 +275,28 @@ class ConfigTests(unittest.TestCase):
         with pytest.raises(ValueError, match="R2_BUCKET"):
             Settings(_env_file=None, STORAGE_PROVIDER="r2", **REQUIRED_SETTINGS)
 
+    def test_r2_endpoint_with_a_bucket_path_is_rejected(self):
+        r2 = {
+            "STORAGE_PROVIDER": "r2",
+            "R2_ACCESS_KEY_ID": "k",
+            "R2_SECRET_ACCESS_KEY": "s",
+            "R2_BUCKET": "books",
+        }
+        with pytest.raises(ValueError, match="without the bucket name"):
+            Settings(
+                _env_file=None,
+                R2_ENDPOINT_URL="https://acct.r2.cloudflarestorage.com/books",
+                **r2,
+                **REQUIRED_SETTINGS,
+            )
+        ok = Settings(
+            _env_file=None,
+            R2_ENDPOINT_URL="https://acct.r2.cloudflarestorage.com",
+            **r2,
+            **REQUIRED_SETTINGS,
+        )
+        assert ok.R2_BUCKET == "books"
+
     def test_local_needs_no_r2_settings(self):
         assert Settings(_env_file=None, **REQUIRED_SETTINGS).STORAGE_PROVIDER == "local"
 

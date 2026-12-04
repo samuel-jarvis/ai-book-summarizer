@@ -1,6 +1,7 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -148,6 +149,13 @@ class Settings(BaseSettings):
             if missing:
                 raise ValueError(
                     f"STORAGE_PROVIDER=r2 requires {', '.join(missing)} to be set."
+                )
+            # A path on the endpoint (usually the bucket name) makes boto3 write
+            # every object under a "<path>/" prefix and breaks bucket listing.
+            if urlparse(self.R2_ENDPOINT_URL).path not in ("", "/"):
+                raise ValueError(
+                    "R2_ENDPOINT_URL must be only https://<account-id>.r2.cloudflarestorage.com, "
+                    "without the bucket name or any path; put the bucket in R2_BUCKET."
                 )
         return self
 
