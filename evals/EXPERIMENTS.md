@@ -31,6 +31,8 @@ same case labels (the `cases_hash` in each snapshot).
 | `exp4-rerank32-holdout` | 6 | retrieve 32, rerank to 6 | 4/4 | 1/2 | 7/7 | 5/6 |
 | `exp5-gpt55` | 23 | gpt-5.5 writes the answers (rerank 24) | 11/16 | 3/7 | 20/27 | 18/23 |
 | `exp5-gpt55-holdout` | 6 | gpt-5.5 writes the answers (rerank 24) | 4/4 | 2/2 | 7/7 | 6/6 |
+| `exp6-concise` | 23 | concise-answer prompt (rerank 24) | 11/16 | 2/7 | 20/27 | 16/23 |
+| `exp6-concise-holdout` | 6 | concise-answer prompt (rerank 24) | 4/4 | 1/2 | 7/7 | 5/6 |
 
 Retrieval and correct counts leave out cases whose answer failed, so a failure can make
 a run look better or worse than it is. Like-for-like retrieval over the same 20
@@ -337,14 +339,51 @@ direct and follow-up rows for regressions on every change.
   under its own judge). When some or all of it is missing, DeepSeek gets 2 of 8 and
   gpt-5.5 3 of 7. The remaining failures follow missing evidence, so retrieval
   completeness is still the limit (27 of 34 quotes in the prompt with either model).
-- One real difference: answer length. DeepSeek answers average 645 output tokens (longest
-  1,919, close to the 2,000 cap, which is what causes `answer_truncated`); gpt-5.5
-  answers average 178 (longest 385). Neither run had a failed turn this time. A shorter
-  answer style would remove the truncation risk without changing the model.
+- One real difference: output tokens. DeepSeek bills 645 output tokens on average per
+  answer (longest 1,919, close to the 2,000 cap that causes `answer_truncated`) against
+  178 for gpt-5.5 (longest 385). Correction added after experiment 6: the visible answers
+  are similar (about 197 and 139 tokens); the gap is DeepSeek's hidden reasoning (449 on
+  average, 1,506 at most), which counts toward the cap. This entry first called the
+  DeepSeek answers longer, which was wrong.
 - Decision: keep DeepSeek for answers and judging. The provider setting stays on its
   branch; merging it needs the rerank branch first.
 - Caveats: one run per cell; reasoning effort was low; rewrite, rerank and judge stayed on
   DeepSeek in the answer test; cost and latency of gpt-5.5 were not compared.
+
+### Experiment 6: concise-answer prompt (adopted)
+
+- Date: 2026-12-04. Snapshots: `exp6-concise`, `exp6-concise-holdout`. Code: commit
+  `2ae36c1` on the pushed branch `feat/answer-length`.
+- Cause of `answer_truncated`: DeepSeek's billed output includes hidden reasoning, and
+  the 2,000-token cap covers both. Over the 29 cases the visible answer averaged 197
+  tokens (longest 571) but reasoning averaged 449 (longest 1,506), so a long reasoning
+  pass on a two-part question could push a turn over the cap.
+- Change: the answer prompt now asks for the direct answer first, about 150 to 250 words
+  unless the user asks for more, and one short paragraph or a few bullets per part of a
+  multi-book question. The cap itself is unchanged.
+- Result, rerank 24 to 6, all DeepSeek, over the same 29 cases:
+
+  | | Before (`exp4-rerank24`) | After (`exp6-concise`) |
+  |---|---|---|
+  | Output tokens per turn, average | 645 | 421 |
+  | Output tokens, longest | 1,919 | 1,130 |
+  | Visible answer tokens, average | 197 | 182 |
+  | Hidden reasoning tokens, average (longest) | 449 (1,506) | 239 (968) |
+  | Judged correct | 22/29 | 21/29 |
+  | Quotes in the prompt | 26/34 | 27/34 |
+  | Failed turns | 0 | 0 |
+
+  The longest turn went from about 4% under the cap to more than 40% under it.
+  Correctness moved by one comparison case, which is within noise.
+- Stress check: the five comparison cases that had truncated in earlier runs (`chat-007`,
+  `-022`, `-025`, `-026`, `-023`), three runs each, 15 turns: 0 failed, 748 output tokens
+  on average, longest 1,212 of 2,000.
+- Decision: adopted. Neither benchmark run before the change had a truncation, so the
+  evidence is the token distribution and the stress check, not a before and after count of
+  failures.
+- Caveats: one run per cell; a 150 to 250 word target may under-serve a question that
+  needs more (the prompt allows longer when asked); reasoning still counts toward the cap,
+  so raising it (`answer_tokens`, default 2,000) remains the other lever.
 
 ## Backlog
 
@@ -359,11 +398,8 @@ Ideas to build later, not yet scheduled.
   (the existing run retry is the natural hook). It needs a reliable "not found" signal,
   better as a flag from the answer stage than parsed from prose; the eval can measure
   how often it fires and how often the scoped rerun finds the answer.
-- Fix `answer_truncated`: two of nine comparison answers in experiment 2 hit the
-  2000-token output cap and the turn failed. Raise or adapt the cap, or ask for shorter
-  answers.
-  Experiment 5 shows DeepSeek answers average 645 tokens against 178 for gpt-5.5, so a
-  shorter style instruction is the cheapest first fix.
+- `answer_truncated` is addressed by the concise-answer prompt (experiment 6). If it ever
+  returns, raise the output cap (`answer_tokens`, default 2,000).
 - Score retrieval even when generation fails, so a failed turn no longer drops out of
   the retrieval metrics.
 - Cut the rerank cost (experiment 4 reads 14,000 to 19,000 tokens a turn): a small
