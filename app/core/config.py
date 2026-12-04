@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "text-embedding-3-small"
 
     CONVERSATION_MODEL: str = "deepseek-v4-flash"
+    # Which provider writes the answer: "deepseek" (default) or "openai", which
+    # uses OPENAI_API_KEY and the model named in CONVERSATION_MODEL.
+    CONVERSATION_PROVIDER: str = "deepseek"
+    # Optional reasoning effort for OpenAI reasoning models (for example "low"),
+    # so hidden reasoning does not use up the answer's token allowance.
+    CONVERSATION_REASONING_EFFORT: str | None = None
 
     DEEPSEEK_TIMEOUT_SECONDS: float = 120.0
     DEEPSEEK_REDUCE_TIMEOUT_SECONDS: float = 300.0

@@ -35,6 +35,8 @@ def run_info(cases: list[Case], judge_model: str | None) -> dict:
         "git_dirty": None if status is None else bool(status),
         "cases_hash": cases_hash(cases),
         "judge_model": judge_model,
+        "answer_model": settings.CONVERSATION_MODEL,
+        "answer_provider": settings.CONVERSATION_PROVIDER,
         "rerank_candidates": settings.RAG_RERANK_CANDIDATES,
         "rerank_keep": settings.RAG_RERANK_KEEP,
     }

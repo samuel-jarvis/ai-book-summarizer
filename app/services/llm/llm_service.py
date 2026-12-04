@@ -30,8 +30,18 @@ class LLMService:
         timeout: float | None = None,
         temperature: float = 0.3,
         chat_model: BaseChatModel | None = None,
+        provider: str = "deepseek",
+        reasoning_effort: str | None = None,
     ) -> None:
-        """Configure a lazy provider model, or use the supplied chat model for testing."""
+        """Configure a lazy provider model, or use the supplied chat model for testing.
+
+        `provider` is "deepseek" (the default endpoint) or "openai". OpenAI models
+        run with their own default sampling, since some reject a temperature.
+        """
+        if provider not in ("deepseek", "openai"):
+            raise ValueError(f"Unknown LLM provider: {provider!r}.")
+        self.provider = provider
+        self.reasoning_effort = reasoning_effort
         self.model = model
         self.timeout = (
             timeout if timeout is not None else settings.DEEPSEEK_TIMEOUT_SECONDS
@@ -44,6 +54,18 @@ class LLMService:
         """Create the configured chat client on first use."""
         if self._chat_model is not None:
             return self._chat_model
+        if self.provider == "openai":
+            if not settings.OPENAI_API_KEY:
+                raise ValueError("Set OPENAI_API_KEY before invoking the LLM.")
+            return ChatOpenAI(
+                model=self.model,
+                api_key=SecretStr(settings.OPENAI_API_KEY),
+                timeout=self.timeout,
+                max_retries=settings.DEEPSEEK_MAX_RETRIES,
+                reasoning_effort=self.reasoning_effort,
+                use_responses_api=False,
+                stream_usage=False,
+            )
         if not settings.DEEPSEEK_API_KEY:
             raise ValueError("Set DEEPSEEK_API_KEY before invoking the LLM.")
         return ChatOpenAI(
@@ -74,6 +96,11 @@ class LLMService:
         if max_tokens is not None and max_tokens < 1:
             raise ValueError("Output token limit must be positive.")
         messages = prompt.format_messages(**values)
+        if self.provider == "openai":
+            # OpenAI names the cap max_completion_tokens and has no user_id field;
+            # the caller's user id is deliberately not sent to this provider.
+            options = {"max_completion_tokens": max_tokens} if max_tokens else {}
+            return await self.chat_model.ainvoke(messages, **options)
         extra_body = {}
         if max_tokens is not None:
             # Keep DeepSeek's field name; ChatOpenAI renames top-level max_tokens.
