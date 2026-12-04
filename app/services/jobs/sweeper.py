@@ -6,11 +6,10 @@ crashed, was killed by a deploy, or lost its connection. One sweeper pass:
 
 - document summary / embedding jobs: back to PENDING and re-queued while
   automatic attempts remain, otherwise FAILED with ``worker_lost``;
-- legacy ``/summary`` jobs: the same;
 - chat runs: FAILED with ``worker_lost`` straight away (never re-run
   automatically; the user is watching and has a Retry button);
 - anything still PENDING long after it was queued never reached a worker,
-  so it is re-queued (documents, summaries) or failed with
+  so it is re-queued (documents) or failed with
   ``queue_unavailable`` (chat runs), which Retry re-dispatches.
 
 Every change is made under ``FOR UPDATE SKIP LOCKED`` and re-checks the
@@ -38,7 +37,6 @@ from app.models.conversation import ConversationRun, RunStatus
 from app.models.document import Document, DocumentSummaryStatus, EmbeddingStatus
 from app.models.job_error import JobErrorCode
 from app.models.project_documents import ProjectDocument
-from app.models.summary import Summary, SummaryStatus
 from app.services.jobs.lease import lease_expired
 
 logger = logging.getLogger(__name__)
@@ -110,14 +108,12 @@ class JobSweeper:
         *,
         dispatch_summary: Dispatch | None = None,
         dispatch_embedding: Dispatch | None = None,
-        dispatch_legacy: Dispatch | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         """Inject session factory, dispatchers and clock so tests need no Redis."""
         self.sessions = sessions
         self._dispatch_summary = dispatch_summary
         self._dispatch_embedding = dispatch_embedding
-        self._dispatch_legacy = dispatch_legacy
         self.now = now
 
     async def sweep(self) -> SweepReport:
@@ -127,7 +123,6 @@ class JobSweeper:
         await self._sweep_document_summaries(now, report)
         await self._sweep_document_embeddings(now, report)
         await self._sweep_conversation_runs(now, report)
-        await self._sweep_legacy_summaries(now, report)
         if report:
             logger.info(
                 "Job sweep: re-queued %d, failed %d", len(report.requeued), len(report.failed)
@@ -254,46 +249,6 @@ class JobSweeper:
                     run.lease_expires_at = None
                     report.failed.append(f"conversation-run:{run.id}")
 
-    # -- legacy summaries --------------------------------------------------
-
-    async def _sweep_legacy_summaries(self, now: datetime, report: SweepReport) -> None:
-        to_queue: list[uuid.UUID] = []
-        async with self.sessions.begin() as db:
-            summaries = (
-                await db.scalars(
-                    select(Summary)
-                    .where(
-                        Summary.status.in_([SummaryStatus.PROCESSING, SummaryStatus.PENDING])
-                    )
-                    .with_for_update(skip_locked=True)
-                )
-            ).all()
-            for summary in summaries:
-                action = plan_stuck_job(
-                    status=summary.status,
-                    in_progress=SummaryStatus.PROCESSING,
-                    pending=SummaryStatus.PENDING,
-                    lease_expires_at=summary.lease_expires_at,
-                    updated_at=summary.updated_at,
-                    attempts=summary.attempts,
-                    now=now,
-                )
-                if action is Action.REQUEUE:
-                    # The worker mints a fresh job id on claim; clearing the old
-                    # one fences the dead worker's late write meanwhile.
-                    summary.job_id = None
-                    summary.status = SummaryStatus.PENDING
-                    summary.lease_expires_at = None
-                    summary.updated_at = now
-                    to_queue.append(summary.id)
-                elif action is Action.FAIL:
-                    summary.status = SummaryStatus.FAILED
-                    summary.lease_expires_at = None
-                    report.failed.append(f"summary:{summary.id}")
-        for summary_id in to_queue:
-            await self._send(self.dispatch_legacy, str(summary_id))
-            report.requeued.append(f"summary:{summary_id}")
-
     # -- dispatch ----------------------------------------------------------
 
     @property
@@ -311,14 +266,6 @@ class JobSweeper:
 
             self._dispatch_embedding = embed_document_task.kiq
         return self._dispatch_embedding
-
-    @property
-    def dispatch_legacy(self) -> Dispatch:
-        if self._dispatch_legacy is None:
-            from app.tasks import process_pdf_task
-
-            self._dispatch_legacy = process_pdf_task.kiq
-        return self._dispatch_legacy
 
     @staticmethod
     async def _send(dispatch: Dispatch, *args: str) -> None:

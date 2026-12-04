@@ -7,7 +7,6 @@ from app.models.embedding_generation import EmbeddingGeneration
 from app.models.project import Project
 from app.models.project_documents import ProjectDocument
 from app.models.refresh_token import RefreshToken
-from app.models.summary import Summary, SummaryStatus
 from app.models.user import User, UserStatus
 
 __all__ = [
@@ -22,8 +21,6 @@ __all__ = [
     "Project",
     "ProjectDocument",
     "RefreshToken",
-    "Summary",
-    "SummaryStatus",
     "User",
     "UserStatus",
 ]

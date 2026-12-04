@@ -4,19 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-FastAPI service ("Lumen AI" backend) that turns uploaded PDF books into LLM output. Two
-pipelines live side by side:
-
-- **Legacy summaries** (`/summary`, used by the React client): `POST /summary` uploads a PDF,
-  extracts its text in the request, creates a `PENDING` `Summary` row, and dispatches the
-  taskiq task `process_pdf_task`, which map-reduces the text through DeepSeek and writes the
-  result back (`PROCESSING` → `COMPLETED`/`FAILED`, text in `Summary.content`).
-- **Projects / RAG / conversations** (no client yet): `POST /project` stores a `Document`
-  linked to a `Project` and enqueues a document summary and an embedding/indexing job. A
-  service-only conversation pipeline answers questions over the indexed chunks.
+FastAPI service ("Lumen AI" backend) that lets users chat with uploaded PDF books.
+`POST /project` stores a `Document` linked to a `Project` and enqueues a document summary and an
+embedding/indexing job; a conversation pipeline then answers questions over the indexed chunks.
+(The older standalone `/summary` pipeline was removed; its `summaries` table is dropped by
+migration `d7e3b91a5c20`.)
 
 The worker (`uv run taskiq worker app.taskiq_broker:broker app.tasks`) is required for
-either pipeline to make progress.
+projects to make progress.
 
 ## Commands
 
@@ -96,10 +91,10 @@ Request flow is layered: **routes → services → models/schema**.
   `{message, data: None, success: False}`. The `lifespan` starts the taskiq broker as a producer
   (skipped in the worker process) and **tolerates Redis being down**: the API boots, and uploads
   return 503 until Redis is reachable. It does not create tables.
-- `app/api/router.py` — aggregates v1 routers: `health`, `auth`, `summary`, `project`.
-  `app/api/v1/conversations.py` and `documents.py` are **empty placeholders** and not routed.
+- `app/api/router.py` — aggregates v1 routers: `health`, `auth`, `project`, `conversations`.
+  `app/api/v1/documents.py` is an **empty placeholder** and not routed.
 - `app/api/deps.py` — `DbSession = Annotated[AsyncSession, Depends(get_db)]`,
-  `CurrentAuth` (user + session), `CurrentUser`. Every `/summary` and `/project` route requires
+  `CurrentAuth` (user + session), `CurrentUser`. Every `/project` and conversation route requires
   `CurrentUser`.
 - `app/api/v1/health.py` — runs `SELECT 1` and pings Redis; returns `healthy`, `degraded`
   (DB up, queue down) or `unhealthy`, with **503 only when the DB is unreachable**. It does not
@@ -112,9 +107,6 @@ Data & persistence:
   `Base` (with `NAMING_CONVENTION` so Alembic emits stable constraint names), the `utcnow()`
   column-default helper, and `TimestampMixin` (`created_at`/`updated_at`, both `timestamptz`).
   `init_db()` exists for ad-hoc use only and is never called at startup.
-- `app/models/summary.py` — `Summary` (`id` UUID pk, nullable `user_id` FK → `users.id`,
-  `title`, `file_path`, `content`, `source_text`, `status`). `SummaryStatus`:
-  `pending` / `processing` / `completed` / `failed`. `user_id` is nullable while auth beds in.
 - `app/models/{user,auth_session,refresh_token}.py` — auth schema. `User` (email unique,
   `hashed_password`, `status: UserStatus`) ← `AuthSession` (device/IP, `expires_at`, `revoked`)
   ← `RefreshToken` (`token_hash` = SHA-256 hex, unique). All FKs are `ON DELETE CASCADE` with
@@ -164,50 +156,18 @@ Authentication (`/api/v1/auth/{register,login,refresh,logout,me,sessions}`):
 - `app/services/auth_service.py` — registration (relies on the unique index, not a prior
   SELECT, to settle signup races), session lifecycle, rotation, revocation.
 
-Legacy summary pipeline (`/summary`):
-- `app/api/v1/summary.py` — upload checks Redis first, then `ensure_daily_quota`
-  (`DAILY_SUMMARY_LIMIT` = 3 non-failed summaries per user per UTC day → `RateLimitError` 429)
-  **before** streaming anything. It validates PDF-only, streams to `temp_uploads/<uuid>.pdf`
-  (50 MB cap, 1 MB chunks), and calls `SummaryService.start_summary`, which extracts the text
-  **inside the request** (PyMuPDF via `asyncio.to_thread`) into `Summary.source_text`. If dispatch fails, the row and file
-  are removed and the route returns 503. The worker reads only `source_text`, never the PDF.
-- `SummaryService.delete_book` refuses only while the summary is `processing`.
-- `app/services/processor_service.py` — `process_summary(summary_id)` opens its own
-  `AsyncSessionLocal` session, flips status, and runs `summarize_pdf()`: `chunk_text` (character
-  based) → summarize each chunk → join → final synthesis pass. `clean_text()` and
-  `extract_and_clean_text_from_pdf()` are **not in the live path**; stored text is raw page text.
-- **The map stage runs concurrently.** `summarize_chunks` fans chunks out through
-  `asyncio.gather` behind an `asyncio.Semaphore`; `gather` preserves chunk order, which the
-  reduce step depends on. Knobs in `config.py`: `SUMMARY_CHUNK_SIZE` (20000 chars),
-  `SUMMARY_CHUNK_OVERLAP` (400), `SUMMARY_MAX_CONCURRENCY` (15).
-- **`summarize_pdf` is the only place that times anything** — it prints `[timing]` lines per
-  stage (chunking / map / reduce / total). Deeper layers stay timing-free on purpose:
-  `summarize_chunks` prints a bare `[chunk] n/total returned` progress line and
-  `DeepSeekAIService` prints no duration at all. Don't reintroduce per-call timers.
-- `app/services/ai_service.py` — `DeepSeekAIService` wraps the **OpenAI SDK's** `AsyncOpenAI`
-  client pointed at `DEEPSEEK_BASE_URL` (DeepSeek is OpenAI-compatible). Model
-  `deepseek-v4-flash` for both map and reduce; the reduce pass only gets a longer timeout. Each
-  call logs one `[deepseek]` line — model, finish reason, token counts, and a
-  `LOG_PREVIEW_CHARS`-truncated preview.
+LLM provider notes:
 - **Every call is tagged with `user_id`.** DeepSeek uses it for content-safety, KVCache and
-  scheduling isolation between end users sharing one API key. It is a DeepSeek extension,
-  *not* an OpenAI parameter, so it goes through `extra_body={"user_id": ...}` — passing it
-  as `user=` would silently tag nothing. Values are checked against `[a-zA-Z0-9\-_]{1,512}` and
-  dropped with a log line if malformed — a bad value would 400 the whole summary, and losing
-  isolation beats losing the run. `LLMService.generate_response` also sends `user_id` through
-  `extra_body`, but does not validate it.
-- **Provider errors never leave the worker log.** DeepSeek's error text describes *our*
-  account (402 insufficient balance, 401 bad key, quota), so none of it is persisted or
-  returned; a failed run reaches the client purely as `SummaryStatus.FAILED`, and there is
-  deliberately no `error_message` column. `ai_service` switches on `APIStatusError.status_code`
-  rather than exception class — 402 has no dedicated SDK class — attaching an `OPERATOR_HINTS`
-  line for whoever reads the log. If a user-facing reason is ever wanted, it needs a separate
-  hand-written message, never provider text.
-- **Retries are the SDK's, not hand-rolled.** Clients are built with
-  `max_retries=DEEPSEEK_MAX_RETRIES` (3) and an explicit timeout, since the 600s default would
-  pin a semaphore slot for ten minutes. `DEEPSEEK_TIMEOUT_SECONDS` (120) covers map calls;
-  `DEEPSEEK_REDUCE_TIMEOUT_SECONDS` (300) the reduce pass.
-- `app/utils/prompts.py` — legacy `CHUNK_PROMPT` / `SUMMARY_PROMPT` (`.format(text=...)`).
+  scheduling isolation between end users sharing one API key. It is a DeepSeek extension, *not*
+  an OpenAI parameter, so `LLMService.generate_response` sends it through
+  `extra_body={"user_id": ...}`; passing it as `user=` would silently tag nothing.
+- **Provider errors never leave the worker log.** Provider error text describes *our* account
+  (402 insufficient balance, 401 bad key, quota), so none of it is persisted or returned; a failed
+  job reaches the client only as a safe `*_error_code` (`JobErrorCode`). If a user-facing reason
+  is ever wanted, it needs a separate hand-written message, never provider text.
+- **Retries are the SDK's, not hand-rolled**: `DEEPSEEK_MAX_RETRIES` (3) with explicit timeouts
+  (`DEEPSEEK_TIMEOUT_SECONDS`, `DEEPSEEK_REDUCE_TIMEOUT_SECONDS`), since the 600s default would
+  pin a semaphore slot for ten minutes.
 
 Projects, indexing and RAG:
 - `POST /api/v1/project` (multipart `title` + `file`) → `ProjectService.create_project`:
@@ -218,30 +178,30 @@ Projects, indexing and RAG:
   caller's projects; `GET /project/{id}` adds the first document's latest summary.
 - `app/workers/` — `DocumentSummaryWorker` and `DocumentEmbeddingWorker`. Both **read the PDF
   from disk** (`DocumentService.storage_path`, LangChain/pypdf loaders in
-  `app/services/indexing/loaders.py`), so unlike the legacy worker they need the upload volume.
+  `app/services/indexing/loaders.py`), so API and worker must share the upload volume.
   Each locks the `Document` row `FOR UPDATE` and claims the job only when it is `PENDING`, or
   `STARTED` **with an expired lease** (a dead worker's); a live lease or `COMPLETED` means a
   harmless redelivery. Both fence on a job id (`summary_job_id` / `embedding_job_id`) at claim
   and at the final commit, commit the `STARTED` flip before provider work, and on error mark
   `FAILED` with a safe `*_error_code` (`JobErrorCode`), then re-raise.
 - **Job leases and the sweeper** (`app/services/jobs/`). Every background job (document summary,
-  embedding, chat run, legacy summary) writes `lease_expires_at = now + JOB_LEASE_SECONDS` when
+  embedding, chat run) writes `lease_expires_at = now + JOB_LEASE_SECONDS` when
   claimed and renews it every `JOB_HEARTBEAT_SECONDS` from a side session (`job_lease` in
   `lease.py`); a renewal that matches no row means the job changed hands and raises `LeaseLost`,
   which workers treat as "stop quietly". `JobSweeper` (`sweeper.py`) runs inside every worker
-  from a `WORKER_STARTUP` event behind a Redis lock: expired document/legacy jobs go back to
+  from a `WORKER_STARTUP` event behind a Redis lock: expired document jobs go back to
   `PENDING` with a new job id and are re-queued up to `JOB_MAX_ATTEMPTS`, then fail as
   `worker_lost`; expired chat runs fail as `worker_lost` at once (never re-run automatically);
   rows `PENDING` longer than `JOB_STALE_PENDING_SECONDS` are re-queued (or, for chat, failed as
   `queue_unavailable`). Taskiq's shutdown cancellation is **not** a user cancel: document jobs
   hand themselves back to `PENDING` and chat runs fail as `worker_lost`; `hand_back_active_jobs`
   runs on `WORKER_SHUTDOWN` so that happens even when the wait timeout runs out. Users retry
-  through `POST /project/{id}/retry`, `POST /summary/{id}/retry` and the existing run retry.
+  through `POST /project/{id}/retry` and the existing run retry.
 - `app/tasks.py` is the worker's import target; it re-exports the `app/workers` tasks and
   registers the sweeper's startup/shutdown hooks. **A new task module must be imported there**
   or the worker never registers it.
 - `app/services/indexing/` — `splitters.py` (token-based via `tiktoken`/`CHUNK_ENCODING`;
-  `SUMMARY_CHUNK_TOKENS` for summaries, `RAG_CHUNK_TOKENS`/`RAG_CHUNK_OVERLAP_TOKENS` for
+  `SUMMARY_CHUNK_TOKENS` for summaries (`SUMMARY_MAX_CONCURRENCY` bounds the map step), `RAG_CHUNK_TOKENS`/`RAG_CHUNK_OVERLAP_TOKENS` for
   embeddings), `embedder.py` (LangChain `OpenAIEmbeddings`, `EMBEDDING_MODEL`), and
   `vector_store.py`. `VectorStoreService.add_document_chunks` replaces the document's **entire
   active `EmbeddingGeneration`** in one transaction (savepoint on failure keeps the old one);
@@ -253,8 +213,8 @@ Projects, indexing and RAG:
   DeepSeek (lazy model creation; pass `chat_model=` in tests). Provides `generate`,
   `generate_response` (optional `max_tokens`/`user_id` via `extra_body`; with `on_delta` it streams
   and still returns one assembled message) and `stream`. Prompts are
-  `ChatPromptTemplate`s in `app/services/llm/prompts.py`. Use this, not `DeepSeekAIService`, for
-  new code.
+  `ChatPromptTemplate`s in `app/services/llm/prompts.py`. It is the only LLM
+  client; the old raw-SDK `DeepSeekAIService` went with `/summary`.
 
 Conversations (services only; the design notes in `docs/` are authoritative — read the matching
 one before changing a stage):

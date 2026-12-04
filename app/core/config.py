@@ -37,16 +37,11 @@ class Settings(BaseSettings):
     ACCESS_COOKIE_NAME: str = "access_token"
     REFRESH_COOKIE_NAME: str = "refresh_token"
 
-    DAILY_SUMMARY_LIMIT: int = 3
-
-    # Character-based knobs for the legacy processor_service pipeline.
-    SUMMARY_CHUNK_SIZE: int = 20000
-    SUMMARY_CHUNK_OVERLAP: int = 400
-    SUMMARY_MAX_CONCURRENCY: int = 15
-
     CHUNK_ENCODING: str = "cl100k_base"
     SUMMARY_CHUNK_TOKENS: int = 6000
     SUMMARY_CHUNK_OVERLAP_TOKENS: int = 200
+    # Chunk summaries a document's map step may have in flight at once.
+    SUMMARY_MAX_CONCURRENCY: int = 15
 
     RAG_CHUNK_TOKENS: int = 800
     RAG_CHUNK_OVERLAP_TOKENS: int = 120
@@ -79,7 +74,7 @@ class Settings(BaseSettings):
     # several heartbeats long so one slow beat never looks like a crash.
     JOB_LEASE_SECONDS: int = 180
     JOB_HEARTBEAT_SECONDS: int = 30
-    # Automatic re-runs of document and legacy summary jobs before they FAIL.
+    # Automatic re-runs of document jobs before they FAIL.
     # Chat turns are never re-run automatically; the user presses Retry.
     JOB_MAX_ATTEMPTS: int = 2
     JOB_SWEEP_INTERVAL_SECONDS: int = 60

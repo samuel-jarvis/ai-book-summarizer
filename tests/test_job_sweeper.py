@@ -28,7 +28,6 @@ from app.models.document import (
 )
 from app.models.project import Project
 from app.models.project_documents import ProjectDocument
-from app.models.summary import Summary, SummaryStatus
 from app.models.user import User
 from app.services.jobs.sweeper import Action, JobSweeper, plan_stuck_job
 
@@ -145,12 +144,10 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
             db.add(Project(id=self.project_id, user_id=self.user_id, title="Books"))
         self.summary_dispatch = AsyncMock()
         self.embedding_dispatch = AsyncMock()
-        self.legacy_dispatch = AsyncMock()
         self.sweeper = JobSweeper(
             self.sessions,
             dispatch_summary=self.summary_dispatch,
             dispatch_embedding=self.embedding_dispatch,
-            dispatch_legacy=self.legacy_dispatch,
             now=lambda: NOW,
         )
 
@@ -296,32 +293,3 @@ class SweepTests(unittest.IsolatedAsyncioTestCase):
         assert stale_run.error_code == "queue_unavailable"
         assert (await self.reload(ConversationRun, healthy)).status == RunStatus.RUNNING
         assert (await self.reload(ConversationRun, fresh_pending)).status == RunStatus.PENDING
-
-    async def test_legacy_summary_abandoned_is_requeued_then_failed(self):
-        async with self.sessions.begin() as db:
-            first = Summary(
-                user_id=self.user_id,
-                file_path="x.pdf",
-                source_text="text",
-                status=SummaryStatus.PROCESSING,
-                lease_expires_at=DEAD,
-                attempts=1,
-                job_id=uuid4(),
-            )
-            second = Summary(
-                user_id=self.user_id,
-                file_path="y.pdf",
-                source_text="text",
-                status=SummaryStatus.PROCESSING,
-                lease_expires_at=DEAD,
-                attempts=2,
-                job_id=uuid4(),
-            )
-            db.add_all([first, second])
-        await self.sweeper.sweep()
-        fresh_first = await self.reload(Summary, first.id)
-        fresh_second = await self.reload(Summary, second.id)
-        assert fresh_first.status == SummaryStatus.PENDING
-        assert fresh_first.job_id is None
-        assert fresh_second.status == SummaryStatus.FAILED
-        self.legacy_dispatch.assert_awaited_once_with(str(first.id))

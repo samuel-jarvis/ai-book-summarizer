@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from app.models.document import Document
     from app.models.project import Project
     from app.models.refresh_token import RefreshToken
-    from app.models.summary import Summary
 
 
 class UserStatus(StrEnum):
@@ -50,6 +49,5 @@ class User(TimestampMixin, Base):
         back_populates="user", cascade="all, delete-orphan")
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
-    summaries: Mapped[list["Summary"]] = relationship(back_populates="user")
     documents: Mapped[list["Document"]] = relationship(back_populates="user")
     projects: Mapped[list["Project"]] = relationship(back_populates="user")

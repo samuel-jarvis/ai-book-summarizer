@@ -1,6 +1,6 @@
 # AI Book Summarizer API
 
-An asynchronous FastAPI service that turns long-form PDF books into structured AI summaries. The API extracts text with PyMuPDF, queues expensive work in Redis, processes it with Taskiq, and persists summary state in PostgreSQL while clients poll for completion. Summaries belong to authenticated users, with session-based token auth and per-device revocation.
+An asynchronous FastAPI service that lets users chat with long-form PDF books. Each upload becomes a project: the API queues indexing and summarizing in Redis, Taskiq workers embed the text into pgvector and write a book summary, and a conversation pipeline answers questions from the indexed passages with citations. Everything belongs to an authenticated user, with session-based token auth and per-device revocation.
 
 This repository contains the backend for **Lumen AI**. The React client lives in the [Lumen AI frontend repository](https://github.com/samuel-jarvis/lumen-ai).
 
@@ -8,14 +8,15 @@ This repository contains the backend for **Lumen AI**. The React client lives in
 
 ## Highlights
 
-- **Non-blocking processing** — uploads return quickly while PDF summarization runs in a Taskiq worker.
-- **Hierarchical summarization** — long documents are split into overlapping chunks, summarized individually, then synthesized into one cohesive result.
+- **Non-blocking processing** — uploads return quickly while indexing and summarizing run in Taskiq workers.
+- **Retrieval-augmented chat** — books are split, embedded and stored in pgvector; answers are generated from the retrieved passages and cite them.
+- **Hierarchical summarization** — long documents are split into chunks, summarized individually, then synthesized into one book summary.
 - **Session-based authentication** — Argon2id password hashing, short-lived JWT access tokens, and single-use rotating refresh tokens bound to revocable sessions.
-- **Per-user libraries** — every summary query is scoped to its owner; another user's summary is indistinguishable from one that does not exist.
+- **Per-user projects** — every query is scoped to its owner; another user's project is indistinguishable from one that does not exist.
 - **Device management** — users can list where they are signed in and revoke any session, which takes effect on the next request rather than at token expiry.
 - **Dual-client token delivery** — browsers receive the refresh token as an httpOnly cookie; native clients opt into bearer mode and manage it themselves.
 - **Versioned schema** — Alembic owns the database schema, with a naming convention that keeps generated constraint names stable.
-- **Persistent job lifecycle** — PostgreSQL tracks `pending`, `processing`, `completed`, and `failed` states.
+- **Persistent job lifecycle** — PostgreSQL tracks each job's state with a lease, so work abandoned by a dead worker is re-queued or failed.
 - **Resilient queue integration** — Redis availability is exposed through health checks, unavailable queues produce an explicit `503`, and workers retry Redis connections.
 - **Async data layer** — SQLAlchemy 2.0, asyncpg, and async sessions are used throughout the API.
 - **Defensive uploads** — the API accepts PDFs only, streams uploads to disk, and enforces a 50 MB server-side limit.
@@ -26,14 +27,15 @@ This repository contains the backend for **Lumen AI**. The React client lives in
 ```mermaid
 flowchart LR
     UI["React client"] -->|"Sign in"| AUTH["Auth routes"]
-    AUTH -->|"Session + rotating tokens"| DB[(PostgreSQL)]
+    AUTH -->|"Session + rotating tokens"| DB[(PostgreSQL + pgvector)]
     UI -->|"Upload PDF (Bearer token)"| API["FastAPI API"]
-    API -->|"Extract text + create record"| DB
-    API -->|"Enqueue summary ID"| REDIS[(Redis Streams)]
+    API -->|"Create project + document"| DB
+    API -->|"Enqueue index + summary jobs"| REDIS[(Redis Streams)]
     REDIS --> WORKER["Taskiq worker"]
-    WORKER -->|"Chunk + summarize"| AI["DeepSeek API"]
-    WORKER -->|"Update status + content"| DB
-    UI -->|"Poll summary status"| API
+    WORKER -->|"Embed chunks"| EMB["OpenAI embeddings"]
+    WORKER -->|"Summarize"| AI["DeepSeek API"]
+    WORKER -->|"Chunks, summary, answers"| DB
+    UI -->|"Poll status, stream answers"| API
 ```
 
 The request path deliberately stops before model inference. This keeps the HTTP API responsive and allows the worker tier to scale independently from the web tier.
@@ -47,8 +49,8 @@ The request path deliberately stops before model inference. This keeps the HTTP 
 | Migrations | Alembic (psycopg driver) |
 | Authentication | PyJWT, pwdlib with Argon2id |
 | Background jobs | Taskiq, Redis Streams |
-| PDF processing | PyMuPDF |
-| AI integration | DeepSeek through the OpenAI-compatible async client |
+| PDF processing | pypdf via LangChain loaders |
+| AI integration | DeepSeek (answers, summaries) and OpenAI (embeddings) through LangChain |
 | Package management | uv |
 
 ## Authentication
@@ -69,13 +71,11 @@ Both belong to an `AuthSession`, which represents one credential grant — one s
 ## Core workflow
 
 1. The client registers or signs in and receives an access token plus a refresh credential.
-2. The client submits a title and PDF using multipart form data with a bearer token.
-3. The API validates and streams the file to `temp_uploads/`.
-4. PyMuPDF extracts the source text and the API stores a `pending` record owned by the caller.
-5. The summary ID is dispatched to the Redis-backed Taskiq queue.
-6. A worker chunks the text with overlap, summarizes each chunk, and creates a final synthesis.
-7. The worker saves the result and moves the record to `completed`; errors move it to `failed`.
-8. The client polls the detail endpoint and renders the finished Markdown-style response.
+2. The client submits a title and PDF to `POST /api/v1/project` with a bearer token.
+3. The API streams the file to `temp_uploads/`, creates the project and document, and queues two Taskiq jobs.
+4. One worker job splits the text, embeds it with OpenAI and stores it in pgvector; the other map-reduces a book summary.
+5. The client polls `GET /api/v1/project/{id}` until the index is `completed`, then opens a conversation.
+6. A question reserves a turn (`202`); a worker rewrites the query, retrieves passages, and generates a cited answer that streams to the client over SSE.
 
 ## Run with Docker Compose
 
@@ -158,8 +158,8 @@ docker compose -f compose.yaml -f compose.dev.yaml logs -f api worker
 Python edits under `app/` automatically reload Uvicorn and restart the development
 worker. Polling is enabled for Windows Docker Desktop bind mounts. The worker
 runs one process and allows up to five minutes for active work to finish before
-forcing a restart, so reload may wait while a summary is processing. Use this
-mode for development jobs; forced restarts can interrupt unfinished summaries.
+forcing a restart, so reload may wait while a document is processing. Use this
+mode for development jobs; forced restarts can interrupt unfinished work.
 
 Only source and migration paths are mounted. The image's Linux virtual environment
 and named upload volume remain in place. Source is read-only inside containers;
@@ -269,7 +269,7 @@ Run this in a second terminal from `ai-book-summarizer/`:
 uv run taskiq worker app.taskiq_broker:broker app.tasks
 ```
 
-PostgreSQL, Redis, the API, and the worker must all be running for end-to-end summarization.
+PostgreSQL, Redis, the API, and the worker must all be running for end-to-end processing.
 
 ### 6. Start the frontend (optional)
 
@@ -301,7 +301,7 @@ Successful typed endpoints use the following envelope:
 ```json
 {
   "success": true,
-  "message": "Summary retrieved successfully",
+  "message": "Project retrieved successfully",
   "data": {}
 }
 ```
@@ -318,20 +318,22 @@ Successful typed endpoints use the following envelope:
 | `GET` | `/api/v1/auth/sessions` | List live sessions; the caller's own is flagged `current` |
 | `DELETE` | `/api/v1/auth/sessions/{id}` | Revoke one of the caller's sessions |
 
-### Summaries
+### Projects and conversations
 
-All summary endpoints require a bearer token and operate only on the caller's own records.
+All of these require a bearer token and operate only on the caller's own records. The conversation endpoints are specified in [docs/conversation-api.md](docs/conversation-api.md).
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/v1/health` | Check database and task-queue availability (public) |
-| `GET` | `/api/v1/summary` | List the caller's summaries and their current status |
-| `POST` | `/api/v1/summary` | Upload a PDF using `title` and `file` form fields |
-| `GET` | `/api/v1/summary/{id}` | Retrieve status and completed summary content |
-| `PUT` | `/api/v1/summary/{id}` | Rename a summary using a `title` form field |
-| `DELETE` | `/api/v1/summary/{id}` | Delete an eligible summary |
+| `GET` | `/api/v1/project` | List the caller's projects with their indexing and summary status |
+| `POST` | `/api/v1/project` | Upload a PDF using `title` and `file` form fields |
+| `GET` | `/api/v1/project/{id}` | Retrieve one project, including its summary once written |
+| `POST` | `/api/v1/project/{id}/retry` | Queue a project's failed jobs again |
+| `GET`/`POST` | `/api/v1/conversations` | List or start a conversation over a project |
+| `POST` | `/api/v1/conversations/{id}/messages` | Ask a question (reserves a turn, `202`) |
+| `GET` | `/api/v1/conversation-runs/{id}` | Poll a turn; `/stream` follows its answer as it is written |
 
-A summary belonging to another user returns `404`, not `403`, so the API never confirms that an inaccessible id exists.
+A project or conversation belonging to another user returns `404`, not `403`, so the API never confirms that an inaccessible id exists.
 
 ## Project structure
 
@@ -340,12 +342,12 @@ alembic/                 # Migration environment and versions
 app/
 ├── api/                 # Versioned routes and dependencies
 │   ├── deps.py          # DbSession, CurrentUser, CurrentAuth
-│   └── v1/              # health, auth, summary routers
+│   └── v1/              # health, auth, project, conversation routers
 ├── core/                # Settings, cookies, database, application errors
-├── models/              # User, AuthSession, RefreshToken, Summary
+├── models/              # User, auth, Project, Document, embeddings, conversations
 ├── schema/              # Pydantic request/response contracts
-├── services/            # Auth, PDF, AI, and persistence workflows
-├── utils/               # Password hashing, tokens, prompt templates
+├── services/            # Auth, projects, indexing, retrieval, LLM, and job leases
+├── utils/               # Password hashing and tokens
 ├── main.py              # FastAPI application and lifespan
 ├── taskiq_broker.py     # Redis broker and queue health checks
 └── tasks.py             # Background task entry points
@@ -380,7 +382,7 @@ Production environment notes:
 
 ## Roadmap and known limitations
 
-The core summarization flow and authentication work. The following items remain before this should be considered production-ready.
+Projects, chat and authentication work. The following items remain before this should be considered production-ready.
 
 ### Highest priority
 
@@ -396,7 +398,6 @@ The core summarization flow and authentication work. The following items remain 
 - [ ] Add password reset and change-password flows.
 - [ ] Add refresh-token replay detection (a `replaced_by_id` self-reference), so a reused token revokes the whole session rather than simply failing.
 - [ ] Cap concurrent sessions per user to bound the blast radius of a stolen credential.
-- [ ] Backfill `summaries.user_id` and tighten it to `NOT NULL`; it is nullable while auth beds in.
 - [ ] Add job retries with backoff, idempotency, timeouts, cancellation, and dead-letter handling.
 - [ ] Add quota controls and stronger file-content validation beyond the filename extension.
 - [ ] Add error monitoring, metrics, tracing, and worker/job dashboards.
@@ -408,7 +409,7 @@ The core summarization flow and authentication work. The following items remain 
 - [ ] Add EPUB support; the current implementation accepts PDFs only.
 - [ ] Report page/chunk progress instead of status-only polling.
 - [ ] Support configurable summary length, audience, tone, and output format.
-- [ ] Add pagination and sorting for large summary libraries.
+- [ ] Add pagination and sorting for large project lists.
 
 ### Completed
 
@@ -420,8 +421,8 @@ The core summarization flow and authentication work. The following items remain 
 - The [conversation API](docs/conversation-api.md) connects history, query rewriting, retrieval, context assembly, and answer generation through the task worker. It supports frontend polling, message history, sources, cancellation, and retries.
 
 - Uploaded files, `.env`, virtual environments, and build artifacts are intentionally ignored.
-- The default AI model is configured in `DeepSeekAIService`; validate model availability before deployment.
-- Summary generation is sequential per chunk today. Concurrency should be introduced only alongside provider rate-limit and cost controls.
+- The answer and summary models are configured in `app/core/config.py` (`CONVERSATION_MODEL`, `LLMService`); validate model availability before deployment.
+- Document summaries map chunks concurrently, bounded by `SUMMARY_MAX_CONCURRENCY`; tune it against your provider's rate limits and cost.
 - A new sign-in always opens a new session. `user_agent` and `ip_address` are spoofable and non-unique, so matching on them to reuse a session would let anyone holding the password merge into the victim's session and corrupt both revocation and the audit trail. Same-device continuity is `/auth/refresh`'s job.
 - Password verification runs against a dummy hash when no user exists, so response timing cannot be used to enumerate accounts. Unknown-email and wrong-password failures return the same message for the same reason.
 - Passwords use Argon2id (deliberately slow, since humans choose guessable secrets); refresh tokens use plain SHA-256 (already high-entropy, so there is nothing to brute-force and lookups stay a single indexed query).

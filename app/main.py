@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
         except RedisError:
             logger.warning(
                 "Redis is unavailable; starting the API without background "
-                "task processing. Summary uploads will return 503 until Redis "
+                "task processing. Project uploads will return 503 until Redis "
                 "is reachable."
             )
         else:
@@ -84,7 +84,7 @@ async def home():
         "name": settings.PROJECT_NAME,
         "docs": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health",
-        "summary": f"{settings.API_V1_PREFIX}/summary"
+        "projects": f"{settings.API_V1_PREFIX}/project"
     }
 
 if __name__ == "__main__":
