@@ -8,6 +8,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.exception import AppError, ConflictError, NotFoundError
 from app.models.conversation import RunMetrics
@@ -77,7 +78,15 @@ class AnswerGenerationService:
             model = run.model
             metrics = run.metrics.model_copy(deep=True)
 
-        llm = self.llm if self.llm is not None else LLMService(model=model)
+        llm = (
+            self.llm
+            if self.llm is not None
+            else LLMService(
+                model=model,
+                provider=settings.CONVERSATION_PROVIDER,
+                reasoning_effort=settings.CONVERSATION_REASONING_EFFORT,
+            )
+        )
         try:
             try:
                 response = await llm.generate_response(

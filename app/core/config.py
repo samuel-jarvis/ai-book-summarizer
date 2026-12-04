@@ -50,6 +50,10 @@ class Settings(BaseSettings):
 
     RAG_CHUNK_TOKENS: int = 800
     RAG_CHUNK_OVERLAP_TOKENS: int = 120
+    # Retrieve this many nearest chunks and let the model pick the best
+    # RAG_RERANK_KEEP of them for the answer. 0 turns reranking off (plain nearest-k).
+    RAG_RERANK_CANDIDATES: int = 0
+    RAG_RERANK_KEEP: int = 6
 
     # Embedding / pgvector tuning. Must match the embedding model's output dim.
     # Default 1536 matches OpenAI's text-embedding-3-small.
@@ -58,6 +62,12 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "text-embedding-3-small"
 
     CONVERSATION_MODEL: str = "deepseek-v4-flash"
+    # Which provider writes the answer: "deepseek" (default) or "openai", which
+    # uses OPENAI_API_KEY and the model named in CONVERSATION_MODEL.
+    CONVERSATION_PROVIDER: str = "deepseek"
+    # Optional reasoning effort for OpenAI reasoning models (for example "low"),
+    # so hidden reasoning does not use up the answer's token allowance.
+    CONVERSATION_REASONING_EFFORT: str | None = None
 
     DEEPSEEK_TIMEOUT_SECONDS: float = 120.0
     DEEPSEEK_REDUCE_TIMEOUT_SECONDS: float = 300.0

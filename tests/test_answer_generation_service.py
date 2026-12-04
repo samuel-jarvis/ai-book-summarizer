@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 
+from app.core.config import settings
 from app.core.exception import ConflictError, NotFoundError, ValidationError
 from app.models.conversation import (
     Conversation,
@@ -202,7 +203,11 @@ class AnswerGenerationRunTests(unittest.IsolatedAsyncioTestCase):
             await AnswerGenerationService().generate_run(
                 self.run.id, self.user_id, sessions=self.sessions
             )
-        factory.assert_called_once_with(model="stored-answer-model")
+        factory.assert_called_once_with(
+            model="stored-answer-model",
+            provider=settings.CONVERSATION_PROVIDER,
+            reasoning_effort=settings.CONVERSATION_REASONING_EFFORT,
+        )
         assert self.run.model == "stored-answer-model"
 
     async def test_provider_failure_is_safe_and_does_not_publish(self):
