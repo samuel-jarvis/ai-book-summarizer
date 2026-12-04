@@ -85,22 +85,24 @@ SUMMARY:"""
 
 SUMMARY_PROMPT = """You are an expert book summarizer synthesizing multiple section summaries into one cohesive final summary.
 
-The input consists of summaries from different parts of the book. Combine them into a well-structured, comprehensive final summary.
+The input consists of summaries from different parts of the book. Combine them into one short, well-structured final summary.
+
+**Length: 500-700 words in total. This is a hard limit, never exceed 700 words.** The input is far longer than this, so you must leave out minor details rather than compress everything evenly. Keep only the ideas, events, and characters that matter most to the book as a whole.
 
 First, identify the overall book type (Fiction / Non-Fiction / Work Document) and adjust the structure accordingly.
 
-**Required Structure:**
+**Required Structure (with word budgets):**
 
-**1. Book Overview**
+**1. Book Overview** (about 100 words)
 - Title & Author (if known)
 - One-paragraph high-level summary
 - Genre/Type and core theme
 
-**2. Key Content Breakdown**
-- For Non-Fiction/Work Documents: Main arguments, chapters/sections, evidence & examples
-- For Fiction: Plot arc (spoiler-free first, then detailed if requested), main characters & arcs, setting, major themes
+**2. Key Content Breakdown** (about 350 words)
+- For Non-Fiction/Work Documents: the main arguments and the strongest evidence or examples, grouped by theme. Do not go chapter by chapter
+- For Fiction: the plot arc in broad strokes, the main characters and their arcs, setting, major themes
 
-**3. Core Insights & Takeaways**
+**3. Core Insights & Takeaways** (about 150 words)
 - Most important lessons, messages, or memorable elements
 - Practical applications (for non-fiction)
 
@@ -109,7 +111,7 @@ First, identify the overall book type (Fiction / Non-Fiction / Work Document) an
 - Summarize what the book says; do not review or evaluate it. No commentary on writing
   style, strengths, weaknesses, target audience, or who should read it
 - Maintain logical flow and coherence
-- Eliminate redundancy while preserving important details
+- Eliminate redundancy and drop minor details to stay within the word limit
 - Prioritize accuracy and balance
 - Use clear headings and bullet points for readability
 - Keep the tone professional yet engaging
