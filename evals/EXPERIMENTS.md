@@ -29,6 +29,8 @@ same case labels (the `cases_hash` in each snapshot).
 | `exp4-rerank24-holdout` | 6 | retrieve 24, rerank to 6 | 4/4 | 1/2 | 7/7 | 5/6 |
 | `exp4-rerank32` | 23 | retrieve 32, rerank to 6 | 10/14 (+1 failed) | 3/6 (+1 failed) | 20/25 | 18/22 |
 | `exp4-rerank32-holdout` | 6 | retrieve 32, rerank to 6 | 4/4 | 1/2 | 7/7 | 5/6 |
+| `exp5-gpt55` | 23 | gpt-5.5 writes the answers (rerank 24) | 11/16 | 3/7 | 20/27 | 18/23 |
+| `exp5-gpt55-holdout` | 6 | gpt-5.5 writes the answers (rerank 24) | 4/4 | 2/2 | 7/7 | 6/6 |
 
 Retrieval and correct counts leave out cases whose answer failed, so a failure can make
 a run look better or worse than it is. Like-for-like retrieval over the same 20
@@ -303,6 +305,47 @@ direct and follow-up rows for regressions on every change.
 - Decision: pending. Recommended: merge with the setting off by default (no behaviour
   change), then turn on 24 candidates after the cost question is answered.
 
+### Experiment 5: is the DeepSeek model the bottleneck? (no)
+
+- Date: 2026-12-04. Snapshots: `exp5-gpt55`, `exp5-gpt55-gptjudge`, `exp5-dsanswers-gptjudge`
+  and their `-holdout` pairs. Code: commit `47632b5` on the pushed branch
+  `feat/answer-provider` (based on `feat/rerank`): `CONVERSATION_PROVIDER` (deepseek or
+  openai), optional reasoning effort, the OpenAI call shape (`max_completion_tokens`, no
+  temperature, no user id), run stamps for answer model and provider, and
+  `evals.chat.rejudge`, which re-grades a saved report's answers with another judge.
+- Question: comparison answers are only 4 of 9 correct even with 15 of 20 quotes in the
+  prompt. Is the answer model (`deepseek-v4-flash`) or the judge the cause?
+- Method: two tests on the same benchmark with rerank 24 to 6. (1) `gpt-5.5` (reasoning
+  effort low) writes the answers; rewrite, rerank and judge stay on DeepSeek. (2) The
+  saved answers of each run are re-judged by `gpt-5.5`, which gives a 2 by 2 of answer
+  model and judge over all 29 cases (dev plus holdout).
+- Result, judged correct:
+
+  | Answers by | Judge | Direct (8) | Follow-up (6) | Comparison (9) | Unanswerable (6) | All (29) |
+  |---|---|---|---|---|---|---|
+  | DeepSeek | DeepSeek | 7 | 5 | 4 | 6 | 22 |
+  | DeepSeek | gpt-5.5 | 7 | 5 | 5 | 6 | 23 |
+  | gpt-5.5 | DeepSeek | 7 | 6 | 5 | 6 | 24 |
+  | gpt-5.5 | gpt-5.5 | 7 | 6 | 6 | 6 | 25 |
+
+- The judge is not the problem. On identical answers the two judges agree on 28 of 29
+  cases in both comparisons. The gpt-5.5 judge is slightly more lenient, flipping one
+  case from wrong to right each time (`chat-025`, `chat-022`).
+- The answer model is not the main problem. A much stronger model adds 2 of 29 cases
+  (one follow-up, one comparison), within run-to-run noise. When the labeled evidence is
+  all in the prompt, DeepSeek answers 14 of 15 correctly and gpt-5.5 15 of 16 (16 of 16
+  under its own judge). When some or all of it is missing, DeepSeek gets 2 of 8 and
+  gpt-5.5 3 of 7. The remaining failures follow missing evidence, so retrieval
+  completeness is still the limit (27 of 34 quotes in the prompt with either model).
+- One real difference: answer length. DeepSeek answers average 645 output tokens (longest
+  1,919, close to the 2,000 cap, which is what causes `answer_truncated`); gpt-5.5
+  answers average 178 (longest 385). Neither run had a failed turn this time. A shorter
+  answer style would remove the truncation risk without changing the model.
+- Decision: keep DeepSeek for answers and judging. The provider setting stays on its
+  branch; merging it needs the rerank branch first.
+- Caveats: one run per cell; reasoning effort was low; rewrite, rerank and judge stayed on
+  DeepSeek in the answer test; cost and latency of gpt-5.5 were not compared.
+
 ## Backlog
 
 Ideas to build later, not yet scheduled.
@@ -319,6 +362,8 @@ Ideas to build later, not yet scheduled.
 - Fix `answer_truncated`: two of nine comparison answers in experiment 2 hit the
   2000-token output cap and the turn failed. Raise or adapt the cap, or ask for shorter
   answers.
+  Experiment 5 shows DeepSeek answers average 645 tokens against 178 for gpt-5.5, so a
+  shorter style instruction is the cheapest first fix.
 - Score retrieval even when generation fails, so a failed turn no longer drops out of
   the retrieval metrics.
 - Cut the rerank cost (experiment 4 reads 14,000 to 19,000 tokens a turn): a small
