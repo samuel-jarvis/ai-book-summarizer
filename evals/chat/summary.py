@@ -13,6 +13,8 @@ import json
 import sys
 from pathlib import Path
 
+from .cost import aggregate
+
 TYPES = ["direct", "follow_up", "comparison", "unanswerable"]
 HISTORY_DIR = Path("evals/history")
 
@@ -102,7 +104,11 @@ def snapshot(rows: list[dict], name: str, note: str | None = None) -> dict:
                 "supported": scores.get("citations_support_claims"),
             }
         cases[row["case"]["id"]] = entry
-    return {"name": name, "run": run, "summary": summarize(rows), "cases": cases}
+    snap = {"name": name, "run": run, "summary": summarize(rows), "cases": cases}
+    cost = aggregate(rows)
+    if cost:
+        snap["cost"] = cost
+    return snap
 
 
 def main() -> int:

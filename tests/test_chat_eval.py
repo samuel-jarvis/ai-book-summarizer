@@ -4,13 +4,19 @@ import json
 import unittest
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.prompts import ChatPromptTemplate
 
 from app.services.llm.llm_service import LLMService
+from app.services.llm.prompts import RERANK_PROMPT
 from evals.chat.cases import Case
 from evals.chat.compare import case_changes, metric_rows, warnings
+from evals.chat.cost import aggregate
 from evals.chat.judge import AnswerVerdict, Judge, JudgeError, parse, render
+from evals.chat.probe import Probe, summarize_calls
 from evals.chat.run_info import cases_hash
 from evals.chat.summary import format_summary, snapshot, summarize
+
+PROMPT_FOR_ANSWER = ChatPromptTemplate.from_messages([("human", "answer this")])
 
 ANSWER_CASE = Case.model_validate({
     "id": "a", "type": "follow_up", "prior_turns": ["Who is Weena?"],
@@ -143,6 +149,57 @@ class TrackingTests(unittest.TestCase):
     def test_cases_hash_changes_with_the_labels(self):
         self.assertEqual(cases_hash([ANSWER_CASE]), cases_hash([ANSWER_CASE]))
         self.assertNotEqual(cases_hash([ANSWER_CASE]), cases_hash([ABSTAIN_CASE]))
+
+
+class ProbeAndCostTests(unittest.IsolatedAsyncioTestCase):
+    def llm(self):
+        return LLMService(model="probe-test", chat_model=FakeListChatModel(responses=["{}"] * 4))
+
+    async def test_calls_are_labelled_timed_and_only_recorded_inside_a_turn(self):
+        probe = Probe()
+        llm = self.llm()
+        with probe.installed():
+            await llm.generate_response(RERANK_PROMPT, {"keep": 6, "question": "q", "passages": "p"})
+            probe.start_turn()
+            await llm.generate_response(RERANK_PROMPT, {"keep": 6, "question": "q", "passages": "p"})
+            await llm.generate_response(PROMPT_FOR_ANSWER, {})
+            timing = probe.end_turn()
+            await llm.generate_response(PROMPT_FOR_ANSWER, {})  # judge-like call after the turn
+        self.assertEqual([c["stage"] for c in timing["calls"]], ["rerank", "answer"])
+        self.assertGreaterEqual(timing["rerank_seconds"], 0)
+        self.assertAlmostEqual(
+            timing["pre_answer_seconds"], timing["total_seconds"] - timing["answer_seconds"], places=2
+        )
+
+    def test_turn_summary_adds_up_tokens_and_the_wait_before_the_answer(self):
+        calls = [
+            {"stage": "rerank", "seconds": 2.0, "input_tokens": 14000, "output_tokens": 30},
+            {"stage": "answer", "seconds": 5.0, "input_tokens": 4000, "output_tokens": 500},
+        ]
+        summary = summarize_calls(calls, retrieve_seconds=0.4, total_seconds=8.0)
+        self.assertEqual(summary["input_tokens"], 18000)
+        self.assertEqual(summary["output_tokens"], 530)
+        self.assertEqual(summary["pre_answer_seconds"], 3.0)
+        self.assertEqual(summary["rerank_seconds"], 2.0)
+
+    def test_aggregate_reports_medians_rerank_cost_and_skips_failed_turns(self):
+        def turn(total, rerank, status="completed"):
+            calls = [{"stage": "answer", "seconds": 4.0, "input_tokens": 4000, "output_tokens": 400}]
+            if rerank:
+                calls.append({"stage": "rerank", "seconds": rerank, "input_tokens": 12000, "output_tokens": 20})
+            return {"status": status, "timing": summarize_calls(calls, 0.5, total)}
+
+        rows = [
+            {"turns": [turn(6.0, 0)]},
+            {"turns": [turn(9.0, 3.0)]},
+            {"turns": [turn(30.0, 3.0, status="failed")]},
+        ]
+        stats = aggregate(rows)
+        self.assertEqual(stats["turns"], 2)
+        self.assertEqual(stats["rerank_turns"], 1)
+        self.assertEqual(stats["rerank_input_tokens_mean"], 12000)
+        self.assertEqual(stats["input_tokens_per_turn"], 10000)  # mean of 4000 and 16000
+        self.assertIsNone(aggregate([{"turns": [{"status": "completed", "timing": None}]}]))
 
 
 if __name__ == "__main__":

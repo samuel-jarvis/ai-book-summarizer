@@ -24,6 +24,7 @@ from app.services.indexing.vector_store import VectorStoreService
 
 from .cases import Case, words
 from .judge import Judge
+from .probe import Probe
 from .run_info import run_info
 from .summary import format_summary, summarize
 
@@ -185,7 +186,9 @@ def score(case: Case, sources: list[dict], answer: str) -> dict:
     }
 
 
-async def run_case(case: Case, project_id: UUID, user_id: UUID) -> dict:
+async def run_case(
+    case: Case, project_id: UUID, user_id: UUID, probe: Probe | None = None
+) -> dict:
     pipeline = ConversationPipeline()
     async with AsyncSessionLocal.begin() as db:
         conversation = await ConversationService(db, user_id).create(project_id, title=case.id)
@@ -196,7 +199,10 @@ async def run_case(case: Case, project_id: UUID, user_id: UUID) -> dict:
             reserved = await ConversationService(db, user_id).reserve_turn(
                 conversation.id, content=question, client_request_id=uuid4()
             )
+        if probe:
+            probe.start_turn()
         await pipeline.process(reserved.run.id, user_id)
+        timing = probe.end_turn() if probe else None
         async with AsyncSessionLocal() as db:
             run = await ConversationService(db, user_id).get_run(reserved.run.id)
         turns.append({
@@ -210,6 +216,7 @@ async def run_case(case: Case, project_id: UUID, user_id: UUID) -> dict:
             "model": run.model,
             "rewrite_model": run.rewrite_model,
             "metrics": run.metrics.model_dump(exclude_none=True),
+            "timing": timing,
         })
         if run.status != RunStatus.COMPLETED:
             break
@@ -272,9 +279,10 @@ async def run_benchmark(
         failed = 0
         rows = []
         info = run_info(cases, judge.llm.model if judge else None)
-        with output.open("x", encoding="utf-8") as report:
+        probe = Probe()
+        with output.open("x", encoding="utf-8") as report, probe.installed():
             for case in cases:
-                result = await run_case(case, project_id, user_id)
+                result = await run_case(case, project_id, user_id, probe)
                 if judge and result["scores"]:
                     await grade(judge, case, result)
                 row = {**result, "index": index_settings, "run": info}
