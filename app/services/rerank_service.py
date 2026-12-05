@@ -51,7 +51,11 @@ class RerankService:
 
     def __init__(self, llm: LLMService | None = None) -> None:
         """Allow a test LLM while defaulting to DeepSeek at temperature zero."""
-        self.llm = llm if llm is not None else LLMService(temperature=0)
+        self.llm = (
+            llm
+            if llm is not None
+            else LLMService(temperature=0, thinking=settings.RAG_RERANK_THINKING)
+        )
 
     async def rerank(
         self, query: str, retrieval: RetrievalResult, *, keep: int | None = None

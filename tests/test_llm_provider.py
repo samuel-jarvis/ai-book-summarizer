@@ -143,5 +143,38 @@ class StreamingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen, ["Hel"])
 
 
+class ThinkingSwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def options_for(self, **kwargs):
+        service = LLMService(model="deepseek-test", chat_model=MagicMock(), **kwargs)
+        service.chat_model.ainvoke = AsyncMock(return_value="reply")
+        await service.generate_response(PROMPT, {}, max_tokens=50)
+        return service.chat_model.ainvoke.call_args.kwargs
+
+    async def test_thinking_is_left_alone_by_default(self):
+        self.assertEqual(await self.options_for(), {"extra_body": {"max_tokens": 50}})
+
+    async def test_thinking_off_asks_deepseek_to_skip_reasoning(self):
+        options = await self.options_for(thinking=False)
+        self.assertEqual(
+            options, {"extra_body": {"max_tokens": 50, "thinking": {"type": "disabled"}}}
+        )
+
+    async def test_openai_ignores_the_deepseek_switch(self):
+        service = LLMService(model="gpt-test", provider="openai", thinking=False, chat_model=MagicMock())
+        service.chat_model.ainvoke = AsyncMock(return_value="reply")
+        await service.generate_response(PROMPT, {}, max_tokens=50)
+        self.assertEqual(service.chat_model.ainvoke.call_args.kwargs, {"max_completion_tokens": 50})
+
+    def test_rerank_builds_its_model_from_the_setting(self):
+        from unittest.mock import patch
+
+        from app.services.rerank_service import RerankService
+
+        with patch.object(settings, "RAG_RERANK_THINKING", False):
+            self.assertFalse(RerankService().llm.thinking)
+        with patch.object(settings, "RAG_RERANK_THINKING", True):
+            self.assertTrue(RerankService().llm.thinking)
+
+
 if __name__ == "__main__":
     unittest.main()

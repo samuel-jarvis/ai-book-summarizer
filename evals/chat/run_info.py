@@ -39,4 +39,5 @@ def run_info(cases: list[Case], judge_model: str | None) -> dict:
         "answer_provider": settings.CONVERSATION_PROVIDER,
         "rerank_candidates": settings.RAG_RERANK_CANDIDATES,
         "rerank_keep": settings.RAG_RERANK_KEEP,
+        "rerank_thinking": settings.RAG_RERANK_THINKING,
     }

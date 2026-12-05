@@ -35,16 +35,20 @@ class LLMService:
         chat_model: BaseChatModel | None = None,
         provider: str = "deepseek",
         reasoning_effort: str | None = None,
+        thinking: bool = True,
     ) -> None:
         """Configure a lazy provider model, or use the supplied chat model for testing.
 
         `provider` is "deepseek" (the default endpoint) or "openai". OpenAI models
         run with their own default sampling, since some reject a temperature.
+        `thinking=False` asks DeepSeek to skip its hidden reasoning pass, which is
+        slower and billed as output; use it for short, mechanical calls only.
         """
         if provider not in ("deepseek", "openai"):
             raise ValueError(f"Unknown LLM provider: {provider!r}.")
         self.provider = provider
         self.reasoning_effort = reasoning_effort
+        self.thinking = thinking
         self.model = model
         self.timeout = (
             timeout if timeout is not None else settings.DEEPSEEK_TIMEOUT_SECONDS
@@ -117,6 +121,8 @@ class LLMService:
                 extra_body["max_tokens"] = max_tokens
             if user_id is not None:
                 extra_body["user_id"] = user_id
+            if not self.thinking:
+                extra_body["thinking"] = {"type": "disabled"}
             options = {"extra_body": extra_body} if extra_body else {}
         if on_delta is None:
             return await self.chat_model.ainvoke(messages, **options)
