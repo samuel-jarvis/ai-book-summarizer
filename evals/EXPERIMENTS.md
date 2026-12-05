@@ -266,7 +266,7 @@ direct and follow-up rows for regressions on every change.
   50 tokens exceeds a typical quote); the offline ranks assume the right book is known.
   Extra indexes for 300, 500 and 1200 tokens remain in the eval database.
 
-### Experiment 4: retrieve more candidates and rerank (works; not yet merged)
+### Experiment 4: retrieve more candidates and rerank (adopted behind a setting)
 
 - Date: 2026-11-26. Snapshots: `exp4-rerank16`, `exp4-rerank24`, `exp4-rerank32` and their
   `-holdout` pairs. Code: commit `6dd9d38` on the pushed branch `feat/rerank`.
@@ -309,8 +309,8 @@ direct and follow-up rows for regressions on every change.
 - Not tested: a cheaper reranker (a small cross-encoder, or a shorter text per passage),
   reranking only when the first search looks uncertain, more than two books, and whether
   the model-based ranker matches a trained one.
-- Decision: pending. Recommended: merge with the setting off by default (no behaviour
-  change), then turn on 24 candidates after the cost question is answered.
+- Decision: merged on 2026-11-26 with the setting off by default (no behaviour change).
+  Experiments 7 and 8 later measured the cost this entry left open and cut most of it.
 
 ### Experiment 5: is the DeepSeek model the bottleneck? (no)
 
