@@ -10,6 +10,7 @@ This repository contains the backend for **Lumen AI**. The React client lives in
 
 - **Non-blocking processing** — uploads return quickly while indexing and summarizing run in Taskiq workers.
 - **Retrieval-augmented chat** — books are split, embedded and stored in pgvector; answers are generated from the retrieved passages and cite them.
+- **Measured retrieval quality** — a labeled eval set, a baseline, and a public log of what each change did; see [Evaluation](#evaluation).
 - **Hierarchical summarization** — long documents are split into chunks, summarized individually, then synthesized into one book summary.
 - **Session-based authentication** — Argon2id password hashing, short-lived JWT access tokens, and single-use rotating refresh tokens bound to revocable sessions.
 - **Per-user projects** — every query is scoped to its owner; another user's project is indistinguishable from one that does not exist.
@@ -21,6 +22,39 @@ This repository contains the backend for **Lumen AI**. The React client lives in
 - **Async data layer** — SQLAlchemy 2.0, asyncpg, and async sessions are used throughout the API.
 - **Defensive uploads** — the API accepts PDFs only, streams uploads to disk, and enforces a 50 MB server-side limit.
 - **Consistent API contracts** — typed Pydantic schemas and a shared response envelope keep client integration predictable.
+
+## Evaluation
+
+Retrieval quality is measured, not guessed. [`evals/`](evals/) holds a labeled benchmark: 29 questions over two public-domain novels (direct lookups, follow-ups, cross-book comparisons, and questions the books cannot answer), with 34 evidence quotes each tied to a PDF page. A change is judged by how many of those quotes reach the model's prompt, and by an LLM judge's verdict on the answer.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/eval-results-dark.svg">
+  <img alt="Bar chart of labeled evidence quotes reaching the prompt, out of 34: 17 for the baseline, 26 with retrieve 24 and rerank to 6, 29 with retrieve 32 and rerank to 6; four other changes did not help." src="docs/images/eval-results-light.svg">
+</picture>
+
+| Setting | Quotes in the prompt | Cross-book quotes | Judged correct |
+| --- | --- | --- | --- |
+| Baseline, 6 nearest passages | 17/34 (50%) | 6/20 | 19/28 |
+| Retrieve 24, rerank to 6 | 26/34 (76%) | 15/20 | 22/29 |
+| Same, plus concise answers | 27/34 (79%) | 15/20 | 21/29 |
+
+I tried six changes and kept two (reranking and concise answers). Four did not help: per-book guarantees, splitting questions into parts, smaller chunks, and a stronger answer model. The evidence for each is in [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md).
+
+Limits: 29 questions over two books, one run per setting, a non-deterministic query rewrite (expect a swing of two or three quotes), and an LLM judge cross-checked against a second model. Reranking is merged but off by default (`RAG_RERANK_CANDIDATES=0`) because it roughly quadruples input tokens per turn; its latency is not measured yet.
+
+### Reproduce
+
+You need PostgreSQL with pgvector for a dedicated eval database and the two fixture PDFs (not committed); [`evals/chat/README.md`](evals/chat/README.md) covers the setup.
+
+```powershell
+uv run python -m evals.chat                                  # the 23 dev questions
+uv run python -m evals.chat --cases evals/chat/hg_wells_chat_benchmark_holdout.jsonl   # 6 held out
+$env:RAG_RERANK_CANDIDATES = "24"; uv run python -m evals.chat   # the reranking setup
+uv run python -m evals.chat.summary --save my-change         # keep a snapshot
+uv run python -m evals.chat.compare evals/history/baseline-v2.json evals/history/my-change.json
+```
+
+Snapshots of every run are in [`evals/history/`](evals/history/), and `uv run python -m evals.chart` redraws the chart above.
 
 ## Architecture
 

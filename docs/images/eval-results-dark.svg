@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="328" viewBox="0 0 760 328" role="img" aria-label="Labeled evidence quotes that reach the prompt, out of 34">
+<title>Labeled evidence quotes that reach the prompt, out of 34</title>
+<style>text{font-family:"Segoe UI",-apple-system,Helvetica,Arial,sans-serif}</style>
+<text x="16" y="30" font-size="13" fill="#8b949e" letter-spacing="0.6">LABELED EVIDENCE QUOTES THAT REACH THE PROMPT, OUT OF 34</text>
+<text x="16" y="71" font-size="14" fill="#e6edf3">6 nearest passages<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">BASELINE</tspan></text>
+<rect x="330" y="62" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="62" width="165" height="10" rx="5" fill="#8b949e"/>
+<text x="744" y="71" font-size="14" text-anchor="end" fill="#e6edf3">17/34</text>
+<text x="16" y="103" font-size="14" fill="#e6edf3">Guarantee each book a share<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">DROPPED</tspan></text>
+<rect x="330" y="94" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="94" width="175" height="10" rx="5" fill="#484f58"/>
+<text x="744" y="103" font-size="14" text-anchor="end" fill="#e6edf3">18/34</text>
+<text x="16" y="135" font-size="14" fill="#e6edf3">Split the question into parts<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">DROPPED</tspan></text>
+<rect x="330" y="126" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="126" width="184" height="10" rx="5" fill="#484f58"/>
+<text x="744" y="135" font-size="14" text-anchor="end" fill="#e6edf3">19/34</text>
+<text x="16" y="167" font-size="14" fill="#e6edf3">300-token chunks, 6 results<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">DROPPED</tspan></text>
+<rect x="330" y="158" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="158" width="126" height="10" rx="5" fill="#484f58"/>
+<text x="744" y="167" font-size="14" text-anchor="end" fill="#e6edf3">13/34</text>
+<text x="16" y="199" font-size="14" fill="#e6edf3">300-token chunks, 16 results<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">DROPPED</tspan></text>
+<rect x="330" y="190" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="190" width="165" height="10" rx="5" fill="#484f58"/>
+<text x="744" y="199" font-size="14" text-anchor="end" fill="#e6edf3">17/34</text>
+<text x="16" y="231" font-size="14" fill="#e6edf3">Retrieve 16, rerank to 6<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">KEPT</tspan></text>
+<rect x="330" y="222" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="222" width="204" height="10" rx="5" fill="#f0866f"/>
+<text x="744" y="231" font-size="14" text-anchor="end" fill="#e6edf3">21/34</text>
+<text x="16" y="263" font-size="14" fill="#e6edf3">Retrieve 24, rerank to 6<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">KEPT</tspan></text>
+<rect x="330" y="254" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="254" width="252" height="10" rx="5" fill="#f0866f"/>
+<text x="744" y="263" font-size="14" text-anchor="end" fill="#e6edf3">26/34</text>
+<text x="16" y="295" font-size="14" fill="#e6edf3">Retrieve 32, rerank to 6<tspan dx="8" font-size="11" fill="#8b949e" letter-spacing="0.8">KEPT</tspan></text>
+<rect x="330" y="286" width="330" height="10" rx="5" fill="#30363d"/>
+<rect x="330" y="286" width="281" height="10" rx="5" fill="#f0866f"/>
+<text x="744" y="295" font-size="14" text-anchor="end" fill="#e6edf3">29/34</text>
+</svg>

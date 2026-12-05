@@ -42,6 +42,8 @@ Over all 34 labeled quotes (dev plus holdout, failed cases included): `baseline-
 `exp3-c300-k6` 13/34, `exp3-c300-k16` 17/34.
 Quotes that reached the answer prompt over the same 34 (the figure to compare for
 experiment 4): `exp4-rerank16` 21/34, `exp4-rerank24` 26/34, `exp4-rerank32` 29/34.
+Same count for the earlier runs: `exp1-per-book-slots` 18/34, `exp2-split-queries` 19/34;
+and for the concise-answer run on top of rerank 24, `exp6-concise` 27/34.
 
 ## Method
 
