@@ -42,11 +42,18 @@ async def lifespan(app: FastAPI):
     if not broker.is_worker_process and app.state.task_queue_started:
         await broker.shutdown()
 
+# The interactive docs (/docs, /redoc) and their /openapi.json schema map every
+# endpoint, so they are only served outside production.
+SHOW_API_DOCS = settings.ENVIRONMENT != "production"
+
 app = FastAPI(
     title="AI Book Summarizer",
     description="An API that summarizes books using AI.",
     version="1.0.0",
     lifespan=lifespan,
+    docs_url="/docs" if SHOW_API_DOCS else None,
+    redoc_url="/redoc" if SHOW_API_DOCS else None,
+    openapi_url="/openapi.json" if SHOW_API_DOCS else None,
     contact={
         "name": "Jarvis 2077",
         "email": "jarvisdev2077@gmail.com"
@@ -80,12 +87,14 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
 @app.get("/",  tags=["Root"])
 async def home():
-    return {
+    links = {
         "name": settings.PROJECT_NAME,
-        "docs": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health",
         "projects": f"{settings.API_V1_PREFIX}/project"
     }
+    if SHOW_API_DOCS:
+        links["docs"] = "/docs"
+    return links
 
 if __name__ == "__main__":
     import uvicorn
