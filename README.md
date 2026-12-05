@@ -40,7 +40,7 @@ Retrieval quality is measured, not guessed. [`evals/`](evals/) holds a labeled b
 
 I tried six changes and kept two (reranking and concise answers). Four did not help: per-book guarantees, splitting questions into parts, smaller chunks, and a stronger answer model. The evidence for each is in [`evals/EXPERIMENTS.md`](evals/EXPERIMENTS.md).
 
-Limits: 29 questions over two books, one run per setting, a non-deterministic query rewrite (expect a swing of two or three quotes), and an LLM judge cross-checked against a second model. Reranking is merged but off by default (`RAG_RERANK_CANDIDATES=0`) because it roughly quadruples input tokens per turn; its latency is not measured yet.
+Limits: 29 questions over two books, one run per setting, a non-deterministic query rewrite (expect a swing of two or three quotes), and an LLM judge cross-checked against a second model. Reranking is merged but off by default (`RAG_RERANK_CANDIDATES=0`). Measured on the dev set with the rerank call's thinking off (the default), it moves the median wait before text from 1.1 s to 1.8 s and input tokens per turn from about 4,000 to 18,800, while output tokens barely change (429 to 525). With DeepSeek's reasoning left on, that call averaged 18 s, so the setting matters; turning reranking on is now a cost decision about input tokens.
 
 ### Reproduce
 
@@ -52,6 +52,7 @@ uv run python -m evals.chat --cases evals/chat/hg_wells_chat_benchmark_holdout.j
 $env:RAG_RERANK_CANDIDATES = "24"; uv run python -m evals.chat   # the reranking setup
 uv run python -m evals.chat.summary --save my-change         # keep a snapshot
 uv run python -m evals.chat.compare evals/history/baseline-v2.json evals/history/my-change.json
+uv run python -m evals.chat.cost evals/results/before.jsonl evals/results/after.jsonl   # time and tokens per turn
 ```
 
 Snapshots of every run are in [`evals/history/`](evals/history/), and `uv run python -m evals.chart` redraws the chart above.
