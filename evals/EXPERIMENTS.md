@@ -33,6 +33,8 @@ same case labels (the `cases_hash` in each snapshot).
 | `exp5-gpt55-holdout` | 6 | gpt-5.5 writes the answers (rerank 24) | 4/4 | 2/2 | 7/7 | 6/6 |
 | `exp6-concise` | 23 | concise-answer prompt (rerank 24) | 11/16 | 2/7 | 20/27 | 16/23 |
 | `exp6-concise-holdout` | 6 | concise-answer prompt (rerank 24) | 4/4 | 1/2 | 7/7 | 5/6 |
+| `exp8-nothink24` | 23 | rerank 24 with thinking off | 9/13 (+1 failed) | 3/6 (+1 failed) | 18/24 | 17/22 |
+| `exp8-nothink24-holdout` | 6 | rerank 24 with thinking off | 4/4 | 2/2 | 7/7 | 6/6 |
 
 Retrieval and correct counts leave out cases whose answer failed, so a failure can make
 a run look better or worse than it is. Like-for-like retrieval over the same 20
@@ -43,7 +45,8 @@ Over all 34 labeled quotes (dev plus holdout, failed cases included): `baseline-
 Quotes that reached the answer prompt over the same 34 (the figure to compare for
 experiment 4): `exp4-rerank16` 21/34, `exp4-rerank24` 26/34, `exp4-rerank32` 29/34.
 Same count for the earlier runs: `exp1-per-book-slots` 18/34, `exp2-split-queries` 19/34;
-and for the concise-answer run on top of rerank 24, `exp6-concise` 27/34.
+and for the concise-answer run on top of rerank 24, `exp6-concise` 27/34, and with the
+rerank call's thinking off, `exp8-nothink24` 27/34.
 
 ## Method
 
@@ -387,6 +390,73 @@ direct and follow-up rows for regressions on every change.
   needs more (the prompt allows longer when asked); reasoning still counts toward the cap,
   so raising it (`answer_tokens`, default 2,000) remains the other lever.
 
+### Experiment 7: what reranking costs in time and tokens
+
+- Date: 2026-12-05. Snapshots: `exp7-rerank0`, `exp7-rerank16`, `exp7-rerank24`,
+  `exp7-rerank32` (dev set, with a `cost` block). Code: commit `e1f31f1` on
+  `feat/eval-latency`, now merged; `evals.chat.probe` wraps the model and retrieval calls
+  while each turn runs, and `evals.chat.cost` compares reports.
+- Question: experiment 4 left latency unmeasured and put the token cost at about four
+  times the input. What does a turn really cost?
+- Method: the 23 dev questions (28 completed turns), one run per setting, run one after
+  another. Times are in-process wall clock, so they leave out the Redis queue and the
+  network to the browser; read them as relative costs between settings.
+- Result, thinking left at its default:
+
+  | Setting | Wait before text, median / slowest 5% | Total per turn, median / slowest 5% | Rerank call, average | Input tokens per turn | Output tokens per turn |
+  |---|---|---|---|---|---|
+  | No rerank | 1.1 s / 3.4 s | 5.3 s / 7.9 s | none | 3,978 | 429 |
+  | Rerank 16 | 14.8 s / 44.7 s | 18.2 s / 48.5 s | 17.7 s | 14,052 (3.5x) | not recorded here |
+  | Rerank 24 | 15.2 s / 47.6 s | 19.8 s / 52.6 s | 17.9 s | 18,697 (4.7x) | 4,240 (9.9x) |
+  | Rerank 32 | 18.0 s / 38.9 s | 24.3 s / 42.5 s | 18.0 s | 23,782 (6.0x) | not recorded here |
+
+- Finding: the rerank call took about 18 s on average whether it read 16 or 32 passages,
+  so input size was not the cause. It returned about 3,700 tokens on average (up to
+  16,000), almost all of them hidden reasoning, to produce a 20-token ranking. That
+  delays the first word of every answer by about 14 s at the median and 44 s in the worst
+  5%, and it multiplies output tokens roughly tenfold on top of the larger input.
+- Correction: experiment 4 and the pages built from it described the cost as roughly four
+  times the input tokens and said latency was unmeasured. Both were incomplete; the
+  reasoning output and the delay were the larger costs.
+
+### Experiment 8: rerank without thinking (adopted as the default)
+
+- Date: 2026-12-05. Snapshots: `exp8-nothink24`, `exp8-nothink24-holdout`. Code: commit
+  `180bb29` (the setting) and the default flip; `RAG_RERANK_THINKING` defaults to false.
+- Hypothesis: the rerank call does not need DeepSeek's reasoning pass; switching it off
+  should remove most of the delay with the same picks.
+- Quick probe first: on one question with 24 candidates, thinking on took 5.4 to 10.0 s
+  and 900 to 1,700 reasoning tokens; thinking off took 0.9 to 1.2 s and 21 tokens.
+- Result, rerank 24 to 6, concise-answer prompt, dev plus holdout (29 questions):
+
+  | | Thinking on (`exp6-concise`) | Thinking off (`exp8-nothink24`) |
+  |---|---|---|
+  | Quotes in the prompt | 27/34 | 27/34 |
+  | Cross-book quotes | 15/20 | 15/20 |
+  | Judged correct | 21/29 | 23/28 (one answer truncated) |
+
+  The picks are not identical, but they find the same number of labeled quotes. The one
+  failed turn is `chat-008`, `answer_truncated` at the answer stage, unrelated to ranking:
+  it still happens about once in 29 turns after the concise-answer prompt.
+- Cost and time, dev set (compare the no-rerank and thinking-on rows in experiment 7):
+
+  | Setting | Wait before text, median / slowest 5% | Total per turn, median | Rerank call | Input tokens per turn | Output tokens per turn |
+  |---|---|---|---|---|---|
+  | No rerank | 1.1 s / 3.4 s | 5.3 s | none | 3,978 | 429 |
+  | Rerank 24, thinking on | 15.2 s / 47.6 s | 19.8 s | 17.9 s | 18,697 | 4,240 |
+  | Rerank 24, thinking off | 1.8 s / 4.2 s | 6.1 s | 0.9 s | 18,845 | 525 |
+
+- Reading: with thinking off, reranking adds about 0.8 s to the median wait and 0.8 s to
+  the median turn, and output tokens stay close to the baseline (525 against 429). What
+  is left of the cost is input: about 4.7 times the input tokens per turn (about 14,900
+  more), at your DeepSeek input price. That is a budget question, not a latency one.
+- Decision: thinking off is the default for the rerank call. Reranking itself stays off
+  by default (`RAG_RERANK_CANDIDATES=0`) until the input-token cost is accepted; the
+  recommended setting is 24 candidates.
+- Caveats: one run per setting, taken at different times, so provider load can move the
+  timings; times are in-process; the quality check is the same 34 quotes and 29 questions
+  as before.
+
 ## Backlog
 
 Ideas to build later, not yet scheduled.
@@ -404,9 +474,10 @@ Ideas to build later, not yet scheduled.
   returns, raise the output cap (`answer_tokens`, default 2,000).
 - Score retrieval even when generation fails, so a failed turn no longer drops out of
   the retrieval metrics.
-- Cut the rerank cost (experiment 4 reads 14,000 to 19,000 tokens a turn): a small
-  cross-encoder, shorter passage text, or rerank only when the first search looks
-  uncertain; hybrid keyword plus vector search for rare names such as Marvel and Iping.
+- Cut the rerank input cost (experiment 8 removed the delay and the reasoning output; the
+  remaining cost is about 14,900 extra input tokens a turn): a small cross-encoder,
+  shorter passage text, or rerank only when the first search looks uncertain; hybrid
+  keyword plus vector search for rare names such as Marvel and Iping.
 
 ## Template
 

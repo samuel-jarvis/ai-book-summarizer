@@ -61,9 +61,10 @@ class Settings(BaseSettings):
     # RAG_RERANK_KEEP of them for the answer. 0 turns reranking off (plain nearest-k).
     RAG_RERANK_CANDIDATES: int = 0
     RAG_RERANK_KEEP: int = 6
-    # Let the model reason before it ranks. Off skips DeepSeek's hidden reasoning pass,
-    # which dominates the rerank call's time (evals/EXPERIMENTS.md, experiments 7 and 8).
-    RAG_RERANK_THINKING: bool = True
+    # Let the model reason before it ranks. Off (the default) skips DeepSeek's hidden
+    # reasoning pass: the rerank call drops from about 18 s to 1 s with the same picks
+    # (evals/EXPERIMENTS.md, experiments 7 and 8).
+    RAG_RERANK_THINKING: bool = False
 
     # Embedding / pgvector tuning. Must match the embedding model's output dim.
     # Default 1536 matches OpenAI's text-embedding-3-small.
